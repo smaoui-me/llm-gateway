@@ -1,0 +1,23 @@
+# Design example only: policy loading and hot reload are not implemented yet.
+version: 1
+teams:
+  demo:
+    api_key_env: DEMO_TEAM_API_KEY
+    allowed_tiers: [standard]
+    limits:
+      requests_per_minute: 60
+      tokens_per_minute: 10000
+    budget:
+      daily_usd: 5
+      monthly_usd: 100
+      warning_fraction: 0.8
+model_tiers:
+  standard:
+    # Resolve actual provider model IDs from environment during implementation.
+    chain:
+      - provider: openai
+        model_env: OPENAI_MODEL
+      - provider: anthropic
+        model_env: ANTHROPIC_MODEL
+      - provider: ollama
+        model_env: OLLAMA_MODEL
