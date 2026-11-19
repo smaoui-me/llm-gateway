@@ -4,9 +4,13 @@ Planned flow: HTTP request -> team authentication -> policy/enrichment -> rate
 and budget reservation -> tier routing -> retry/circuit breaker -> provider
 adapter -> normalized response or streaming events -> usage settlement.
 
-The current implementation only provides application configuration, liveness,
-OpenAPI docs, and baseline Prometheus metrics. Domain packages are boundaries
-for future work, not implemented services.
+Current flow: POST /v1/chat/completions -> text request validation -> configured
+Groq model -> async HTTP call -> normalized response with usage. A lifespan-owned
+HTTP client is shared across requests. Errors are sanitized; rate-limit responses
+preserve Retry-After. No retries, authentication, or streaming are implemented yet.
+Health, OpenAPI docs, and baseline Prometheus metrics remain available without a key.
+Groq is the first upstream; OpenRouter (openrouter/free) is the planned second one.
+Other domain packages are boundaries for future work.
 
 Keep provider-specific HTTP formats in `providers`, normalized types in
 `schemas`, and HTTP concerns in `api`. Routing chooses candidates; resilience

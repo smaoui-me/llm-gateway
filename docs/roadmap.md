@@ -2,8 +2,10 @@
 
 - [x] Foundation: Git, Python package, FastAPI bootstrap, health, baseline metrics,
       Docker Compose configuration, smoke tests, and CI.
-- [ ] Phase 1: normalized schemas and provider interface; mock adapter first;
-      OpenAI/Anthropic/Ollama adapters; team authentication; model permissions;
+- [x] First request: non-streaming Groq endpoint, text schemas, safe errors,
+      token usage, simulated upstream tests, and an opt-in live smoke script.
+- [ ] Phase 1: common provider interface; OpenRouter adapter and local mocks;
+      team authentication; model permissions;
       routing; streaming cancellation; configurable request enrichment.
 - [ ] Phase 2: atomic Redis request/token buckets; Retry-After responses; budget
       reservations and settlement; priority scheduling; authenticated admin API;
@@ -16,5 +18,5 @@
       failover and budget integration tests; repeatable 5,000-client load test.
 - [ ] Phase 6: measured reliability/performance report and a short recorded demo.
 
-First milestone: one authenticated non-streaming request through a mock adapter,
-with a normalized response and tests, before adding real provider credentials.
+Next milestone: add OpenRouter behind a common provider interface, then team
+authentication and configurable routing. Keep live calls opt-in and use mocks in CI.

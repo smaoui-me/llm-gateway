@@ -9,6 +9,7 @@ description = "Multi-provider LLM gateway with team policies and observability"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+  "httpx>=0.28,<1",
   "fastapi>=0.115,<1",
   "uvicorn>=0.34,<1",
   "pydantic-settings>=2.8,<3",
@@ -16,7 +17,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["httpx>=0.28,<1", "pytest>=8,<10", "ruff>=0.11,<1"]
+dev = ["pytest>=8,<10", "ruff>=0.11,<1"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/llm_gateway"]
