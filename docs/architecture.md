@@ -22,6 +22,24 @@ flowchart TD
     O --> P[Your app]
 ```
 
+## Two response modes
+
+```mermaid
+flowchart TD
+    Request[Authenticated and permitted request] --> Mode{stream?}
+    Mode -- false --> Full[Wait for full JSON reply]
+    Full --> JSON[Return text and usage together]
+    Mode -- true --> Open[Open one upstream connection]
+    Open --> Chunks[Send SSE chunks as they arrive]
+    Chunks --> Usage[Forward final usage when provided]
+    Usage --> Done[Send DONE and close upstream]
+    Chunks -- Client disconnects --> Cancel[Cancel read and close upstream]
+    Chunks -- Provider fails --> Error[Safe SSE error then DONE]
+```
+
+See [streaming diagrams and walkthrough](streaming.md) for errors, cancellation,
+usage accounting, and a terminal demo.
+
 `provider` chooses the upstream. `model` is optional and must match that upstream's
 configured model. OpenRouter may serve a different free model; the response records
 that actual model. `X-Gateway-Provider` identifies the selected upstream.

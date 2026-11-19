@@ -8,8 +8,12 @@ class Router:
         self.settings = settings
         self.providers = providers
 
-    async def complete(self, request: ChatRequest, team: str) -> tuple[str, ChatResponse]:
+    def select(self, request: ChatRequest, team: str) -> tuple[str, Provider]:
         provider = request.provider or self.settings.default_provider
         if provider not in self.settings.teams[team].allowed_providers:
             raise ProviderError(403, "provider_forbidden", "Team cannot use this provider.")
-        return provider, await self.providers[provider].complete(request)
+        return provider, self.providers[provider]
+
+    async def complete(self, request: ChatRequest, team: str) -> tuple[str, ChatResponse]:
+        name, provider = self.select(request, team)
+        return name, await provider.complete(request)

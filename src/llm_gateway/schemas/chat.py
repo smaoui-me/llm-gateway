@@ -1,4 +1,4 @@
-"""Supported subset of the chat completions API: text, one choice, no streaming."""
+"""Supported chat completions subset: text and one choice, JSON or streaming."""
 
 from typing import Literal
 
@@ -16,7 +16,7 @@ class ChatRequest(BaseModel):
     messages: list[Message] = Field(min_length=1, max_length=100)
     model: str | None = Field(default=None, min_length=1)
     provider: Literal["groq", "openrouter"] | None = None
-    stream: Literal[False] = False
+    stream: bool = Field(default=False, strict=True)
     max_completion_tokens: int = Field(default=512, ge=1, le=8192, strict=True)
     temperature: float | None = Field(default=None, ge=0, le=2)
 
@@ -45,3 +45,23 @@ class ChatResponse(BaseModel):
     model: str = Field(min_length=1)
     choices: list[Choice] = Field(min_length=1, max_length=1)
     usage: Usage
+
+
+class Delta(BaseModel):
+    role: Literal["assistant"] | None = None
+    content: str | None = None
+
+
+class ChunkChoice(BaseModel):
+    index: Literal[0]
+    delta: Delta
+    finish_reason: str | None = None
+
+
+class ChatChunk(BaseModel):
+    id: str = Field(min_length=1)
+    object: Literal["chat.completion.chunk"]
+    created: int
+    model: str = Field(min_length=1)
+    choices: list[ChunkChoice] = Field(max_length=1)
+    usage: Usage | None = None

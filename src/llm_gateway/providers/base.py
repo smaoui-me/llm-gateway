@@ -1,6 +1,9 @@
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from llm_gateway.schemas.chat import ChatRequest, ChatResponse
+
+if TYPE_CHECKING:
+    from llm_gateway.providers.stream import ProviderStream
 
 
 class ProviderError(Exception):
@@ -14,3 +17,5 @@ class ProviderError(Exception):
 
 class Provider(Protocol):
     async def complete(self, request: ChatRequest) -> ChatResponse: ...
+
+    async def open_stream(self, request: ChatRequest) -> "ProviderStream": ...

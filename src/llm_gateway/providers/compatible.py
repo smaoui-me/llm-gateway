@@ -1,9 +1,11 @@
 """Shared single-attempt chat transport; upstream details never appear in client errors."""
 
+import anyio
 import httpx
 from pydantic import SecretStr, ValidationError
 
 from llm_gateway.providers.base import ProviderError
+from llm_gateway.providers.stream import ProviderStream
 from llm_gateway.schemas.chat import ChatRequest, ChatResponse
 
 
@@ -25,7 +27,7 @@ class CompatibleProvider:
         self.model = model
         self.timeout = timeout
 
-    async def complete(self, request: ChatRequest) -> ChatResponse:
+    def prepare(self, request: ChatRequest) -> tuple[str, dict]:
         key = self.key.get_secret_value().strip()
         if not key:
             raise ProviderError(
@@ -35,6 +37,12 @@ class CompatibleProvider:
             raise ProviderError(400, "unsupported_model", "Only the configured model is supported.")
         payload = request.model_dump(exclude_none=True, exclude={"provider"})
         payload["model"] = self.model
+        if request.stream:
+            payload["stream_options"] = {"include_usage": True}
+        return key, payload
+
+    async def complete(self, request: ChatRequest) -> ChatResponse:
+        key, payload = self.prepare(request)
         try:
             response = await self.client.post(
                 f"{str(self.base_url).rstrip('/')}/chat/completions",
@@ -49,6 +57,47 @@ class CompatibleProvider:
                 502, "provider_unavailable", f"Could not reach {self.name}."
             ) from exc
 
+        self.check_status(response)
+        try:
+            return ChatResponse.model_validate(response.json())
+        except (ValueError, ValidationError) as exc:
+            raise ProviderError(
+                502, "invalid_provider_response", f"{self.name} returned an invalid response."
+            ) from exc
+
+    async def open_stream(self, request: ChatRequest) -> ProviderStream:
+        key, payload = self.prepare(request)
+        upstream = self.client.build_request(
+            "POST",
+            f"{self.base_url.rstrip('/')}/chat/completions",
+            headers={"Authorization": f"Bearer {key}", "Accept": "text/event-stream"},
+            json=payload,
+            timeout=self.timeout,
+        )
+        try:
+            response = await self.client.send(upstream, stream=True)
+        except httpx.TimeoutException as exc:
+            raise ProviderError(504, "provider_timeout", f"{self.name} request timed out.") from exc
+        except httpx.RequestError as exc:
+            raise ProviderError(
+                502, "provider_unavailable", f"Could not reach {self.name}."
+            ) from exc
+        try:
+            self.check_status(response)
+            if (
+                response.headers.get("content-type", "").split(";")[0].strip().lower()
+                != "text/event-stream"
+            ):
+                raise ProviderError(
+                    502, "invalid_provider_response", "Provider did not return an event stream."
+                )
+            return ProviderStream(response)
+        except BaseException:
+            with anyio.CancelScope(shield=True):
+                await response.aclose()
+            raise
+
+    def check_status(self, response: httpx.Response):
         if response.status_code == 429:
             retry_after = response.headers.get("retry-after")
             raise ProviderError(
@@ -64,9 +113,3 @@ class CompatibleProvider:
             )
         if not response.is_success:
             raise ProviderError(502, "provider_error", f"{self.name} returned an upstream error.")
-        try:
-            return ChatResponse.model_validate(response.json())
-        except (ValueError, ValidationError) as exc:
-            raise ProviderError(
-                502, "invalid_provider_response", f"{self.name} returned an invalid response."
-            ) from exc

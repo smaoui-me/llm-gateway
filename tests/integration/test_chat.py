@@ -108,7 +108,7 @@ def test_default_model_and_generation_limit():
         {"messages": []},
         {"messages": [{"role": "tool", "content": "x"}]},
         {"messages": [{"role": "user", "content": ""}]},
-        {**PAYLOAD, "stream": True},
+        {**PAYLOAD, "stream": "yes"},
         {**PAYLOAD, "tools": []},
         {**PAYLOAD, "temperature": -1},
         {**PAYLOAD, "temperature": 3},

@@ -9,6 +9,7 @@ description = "Multi-provider LLM gateway with team policies and observability"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+  "anyio>=4.1,<5",
   "httpx>=0.28,<1",
   "fastapi>=0.115,<1",
   "uvicorn>=0.34,<1",

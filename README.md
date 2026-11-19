@@ -3,8 +3,8 @@
 A foundation for a multi-provider LLM API gateway with per-team rate limits,
 budgets, fallback routing, and unified observability. Python 3.11+ and FastAPI.
 
-**Status: authenticated multi-provider text chat.** Groq and OpenRouter share one
-endpoint with team permissions and explicit routing. Streaming, rate limits,
+**Status: authenticated multi-provider chat with streaming.** Groq and OpenRouter share one
+endpoint with team permissions and explicit routing. Redis rate limits,
 budgets, automatic fallback, and request dashboards are still planned.
 
 ```mermaid
@@ -100,7 +100,8 @@ Choose `groq` or `openrouter`; omit `provider` to use `GATEWAY_DEFAULT_PROVIDER`
 (default `groq`). Omit `model` to use that provider's configured model. Only the
 configured model is allowed. Send `Authorization: Bearer <team-key>` on requests.
 The response's `model` is the actual served model; `X-Gateway-Provider` is the
-selected upstream. This is text-only, non-streaming chat with one choice.
+selected upstream. This is text-only chat with one choice; add `"stream": true`
+for SSE output. See [the streaming guide and diagrams](docs/streaming.md).
 
 ```powershell
 # Each command makes one real request through the authenticated gateway endpoint.
@@ -133,7 +134,21 @@ into the container; do not expose the demo client key there.
 
 Both adapters use [chat completions](https://openrouter.ai/docs/api/api-reference/chat/send-chat-completion-request).
 Requests support text messages, `temperature` (0?2), and `max_completion_tokens`
-(1?8192, default 512). Unsupported fields and streaming return 422. Provider error
+(1?8192, default 512). Unsupported fields return 422; streaming is supported. Provider error
 bodies are sanitized. See the architecture diagram for error codes. The default
 provider HTTP timeout is 60 seconds per operation; set
 `GATEWAY_PROVIDER_TIMEOUT_SECONDS` to adjust it. No retries or fallback yet.
+
+## Watch a streamed answer
+
+With the gateway running, use a second terminal:
+
+```powershell
+.\.venv\Scripts\python.exe scripts/stream_chat.py --provider groq
+.\.venv\Scripts\python.exe scripts/stream_chat.py --provider openrouter
+```
+
+Text prints as it arrives. Ctrl+C disconnects and the gateway closes the upstream
+connection. Final usage is forwarded when available; missing usage remains unknown.
+After headers are sent, failures appear as SSE error events with HTTP 200. Clients
+must check for errors before treating DONE as a successful generation.
