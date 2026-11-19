@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import json
 
 import httpx
@@ -10,6 +11,18 @@ from llm_gateway.main import create_app
 
 PAYLOAD = {"messages": [{"role": "user", "content": "Hello"}]}
 SECRET = "test-secret-never-return"
+TEAM_KEY = "test-team-key"
+AUTH = {"Authorization": f"Bearer {TEAM_KEY}"}
+TEAMS = {
+    "test": {
+        "api_key_sha256": hashlib.sha256(TEAM_KEY.encode()).hexdigest(),
+        "allowed_providers": ["groq", "openrouter"],
+    }
+}
+
+
+def authenticated_client(app):
+    return TestClient(app, headers=AUTH)
 
 
 def completion():
@@ -33,6 +46,7 @@ def completion():
 def make_app(handler, **overrides):
     settings = Settings(
         _env_file=None,
+        teams=TEAMS,
         groq_api_key=overrides.pop("groq_api_key", SECRET),
         groq_model="test-model",
         groq_base_url="https://groq.test/openai/v1/",
@@ -57,7 +71,7 @@ def test_success_forwards_supported_fields_and_normalizes_response():
         assert request.extensions["timeout"]["read"] == 60
         return httpx.Response(200, json=completion())
 
-    with TestClient(make_app(upstream)) as client:
+    with authenticated_client(make_app(upstream)) as client:
         response = client.post(
             "/v1/chat/completions",
             json={
@@ -83,7 +97,7 @@ def test_default_model_and_generation_limit():
         assert "temperature" not in body
         return httpx.Response(200, json=completion())
 
-    with TestClient(make_app(upstream)) as client:
+    with authenticated_client(make_app(upstream)) as client:
         assert client.post("/v1/chat/completions", json=PAYLOAD).status_code == 200
 
 
@@ -110,7 +124,7 @@ def test_invalid_input_never_calls_provider(payload):
     def unexpected(request):
         pytest.fail("Invalid request reached provider")
 
-    with TestClient(make_app(unexpected)) as client:
+    with authenticated_client(make_app(unexpected)) as client:
         assert client.post("/v1/chat/completions", json=payload).status_code == 422
 
 
@@ -125,7 +139,9 @@ def test_configuration_failures_do_not_call_provider(missing_key, model, status,
     def unexpected(request):
         pytest.fail("Unconfigured request reached provider")
 
-    with TestClient(make_app(unexpected, groq_api_key="" if missing_key else SECRET)) as client:
+    with authenticated_client(
+        make_app(unexpected, groq_api_key="" if missing_key else SECRET)
+    ) as client:
         response = client.post("/v1/chat/completions", json={**PAYLOAD, "model": model})
         assert client.get("/healthz").status_code == 200
     assert response.status_code == status
@@ -153,7 +169,7 @@ def test_upstream_errors_are_sanitized_without_retries(upstream_status, status, 
         calls.append(request)
         return httpx.Response(upstream_status, text=SECRET, headers={"Retry-After": "12"})
 
-    with TestClient(make_app(upstream)) as client:
+    with authenticated_client(make_app(upstream)) as client:
         response = client.post("/v1/chat/completions", json=PAYLOAD)
     assert response.status_code == status
     assert response.json()["error"]["code"] == code
@@ -177,7 +193,7 @@ def test_network_errors(exception, status, code):
     def upstream(request):
         raise exception(SECRET, request=request)
 
-    with TestClient(make_app(upstream)) as client:
+    with authenticated_client(make_app(upstream)) as client:
         response = client.post("/v1/chat/completions", json=PAYLOAD)
     assert response.status_code == status
     assert response.json()["error"]["code"] == code
@@ -186,7 +202,7 @@ def test_network_errors(exception, status, code):
 
 @pytest.mark.parametrize("body", ["not json", "{}", '{"choices": []}', "null"])
 def test_malformed_provider_response(body):
-    with TestClient(make_app(lambda request: httpx.Response(200, text=body))) as client:
+    with authenticated_client(make_app(lambda request: httpx.Response(200, text=body))) as client:
         response = client.post("/v1/chat/completions", json=PAYLOAD)
     assert response.status_code == 502
     assert response.json()["error"]["code"] == "invalid_provider_response"
@@ -206,7 +222,7 @@ def test_concurrent_requests_and_client_cleanup():
     async def run():
         async with app.router.lifespan_context(app):
             async with httpx.AsyncClient(
-                transport=httpx.ASGITransport(app=app), base_url="http://test"
+                transport=httpx.ASGITransport(app=app), base_url="http://test", headers=AUTH
             ) as client:
                 responses = await asyncio.gather(
                     *[

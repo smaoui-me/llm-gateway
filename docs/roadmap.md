@@ -1,22 +1,48 @@
-# Implementation roadmap
+# Build roadmap
 
-- [x] Foundation: Git, Python package, FastAPI bootstrap, health, baseline metrics,
-      Docker Compose configuration, smoke tests, and CI.
-- [x] First request: non-streaming Groq endpoint, text schemas, safe errors,
-      token usage, simulated upstream tests, and an opt-in live smoke script.
-- [ ] Phase 1: common provider interface; OpenRouter adapter and local mocks;
-      team authentication; model permissions;
-      routing; streaming cancellation; configurable request enrichment.
-- [ ] Phase 2: atomic Redis request/token buckets; Retry-After responses; budget
-      reservations and settlement; priority scheduling; authenticated admin API;
-      policy hot reload, audit logs, and threshold warnings.
-- [ ] Phase 3: provider/model health history; retry classification and backoff;
-      tier fallback chains; distributed circuit breaker and half-open probes.
-- [ ] Phase 4: OpenTelemetry traces; request, cost, token, and resilience metrics;
-      three Grafana dashboards; actionable alert rules and Slack integration.
-- [ ] Phase 5: mock provider service; demo team setup; concurrency, streaming,
-      failover and budget integration tests; repeatable 5,000-client load test.
-- [ ] Phase 6: measured reliability/performance report and a short recorded demo.
+Green = implemented. Yellow = next. Gray = planned.
 
-Next milestone: add OpenRouter behind a common provider interface, then team
-authentication and configurable routing. Keep live calls opt-in and use mocks in CI.
+```mermaid
+flowchart TD
+    A[Foundation: FastAPI, Git, CI, Docker config] --> B[Groq text chat and error handling]
+    B --> C[OpenRouter, shared interface, team keys and permissions]
+    C --> D[Streaming and disconnect handling]
+    D --> E[Redis request and token limits]
+    E --> F[Budget reservations and usage settlement]
+    F --> G[Retries, fallback and circuit breakers]
+    G --> H[Traces, Grafana dashboards and alerts]
+    H --> I[Mock outage service and load tests]
+    I --> J[Measured results and portfolio demo]
+    classDef done fill:#dcfce7,stroke:#15803d,color:#14532d
+    classDef next fill:#fef3c7,stroke:#b45309,color:#78350f
+    classDef later fill:#f1f5f9,stroke:#64748b,color:#0f172a
+    class A,B,C done
+    class D next
+    class E,F,G,H,I,J later
+```
+
+## Why each stage matters
+
+```mermaid
+flowchart LR
+    Stream[Streaming] --> Fast[Show words as they arrive]
+    Limits[Rate limits] --> Fair[Keep one team from using all capacity]
+    Budget[Budgets] --> Spend[Control spending even with concurrent requests]
+    Recovery[Fallback] --> Reliable[Keep working when a provider fails]
+    Traces[Observability] --> Explain[See where time and money went]
+    Tests[Load and outage tests] --> Evidence[Prove behavior with repeatable results]
+```
+
+## How we test
+
+```mermaid
+flowchart LR
+    Change[Code change] --> Local[Mock HTTP tests: no API credits]
+    Local --> CI[Lint, format and CI checks]
+    CI --> Live[Optional small live test per provider]
+    Live --> Review[Review results]
+```
+
+Policy enrichment, hot reload, admin audit logs, and priority scheduling remain
+planned. Current routing selects one configured model per provider; no automatic
+fallback yet. The 5,000-client target is a future measurement, not a current claim.

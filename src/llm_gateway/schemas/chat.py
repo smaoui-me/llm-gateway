@@ -15,6 +15,7 @@ class ChatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     messages: list[Message] = Field(min_length=1, max_length=100)
     model: str | None = Field(default=None, min_length=1)
+    provider: Literal["groq", "openrouter"] | None = None
     stream: Literal[False] = False
     max_completion_tokens: int = Field(default=512, ge=1, le=8192, strict=True)
     temperature: float | None = Field(default=None, ge=0, le=2)

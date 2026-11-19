@@ -3,10 +3,21 @@
 A foundation for a multi-provider LLM API gateway with per-team rate limits,
 budgets, fallback routing, and unified observability. Python 3.11+ and FastAPI.
 
-**Status: first Groq integration.** Non-streaming text chat, health checks,
-environment settings, baseline Python/process metrics, and API docs work.
-OpenRouter, team authentication, Redis enforcement, retries/fallback, streaming,
-tracing, and dashboards are still planned. Run locally until authentication is added.
+**Status: authenticated multi-provider text chat.** Groq and OpenRouter share one
+endpoint with team permissions and explicit routing. Streaming, rate limits,
+budgets, automatic fallback, and request dashboards are still planned.
+
+```mermaid
+flowchart LR
+    App[Your app + team key] --> Gateway[Gateway: authenticate and route]
+    Gateway --> Groq[Groq]
+    Gateway --> OpenRouter[OpenRouter free router]
+    Groq --> Reply[Text + model + token usage]
+    OpenRouter --> Reply
+```
+
+See the visual [architecture](docs/architecture.md) and [roadmap](docs/roadmap.md).
+Use Markdown preview in your editor, or GitHub, to view the Mermaid diagrams.
 
 ## Local development (PowerShell)
 
@@ -15,6 +26,7 @@ python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -e '.[dev]'
 # First setup only: preserve .env if you already configured credentials.
 if (!(Test-Path .env)) { Copy-Item .env.example .env }
+.\.venv\Scripts\python.exe scripts/setup_demo_team.py
 .\.venv\Scripts\python.exe -m uvicorn llm_gateway.main:app --reload
 ```
 
@@ -70,43 +82,58 @@ Dependencies use bounded version ranges; introduce a lockfile before deployments
 Never commit `.env` files or provider/team keys. GitHub hosting and deployment
 are not configured by this scaffold.
 
-## Test the Groq chat endpoint
+## Test chat
 
-Set `GROQ_API_KEY` in `.env`; `GROQ_MODEL` selects the one allowed model and
-`GROQ_BASE_URL` defaults to `https://api.groq.com/openai/v1`. Restart the server
-after changing environment settings. `GATEWAY_PROVIDER_TIMEOUT_SECONDS` defaults
-to 60 seconds per upstream HTTP operation. The shared HTTP client closes on shutdown.
+The setup script adds a random `GATEWAY_DEMO_API_KEY` and a `GATEWAY_TEAMS` JSON
+policy to ignored `.env`. Existing team settings and provider keys are preserved.
+Use the demo key in Swagger's **Authorize** button at http://localhost:8000/docs.
 
-With the server running, use a second PowerShell terminal:
-
-```powershell
-$body = @{
-  messages = @(@{ role = 'user'; content = 'Reply with: API works' })
-  max_completion_tokens = 256
-} | ConvertTo-Json -Depth 5
-Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/v1/chat/completions -ContentType 'application/json' -Body $body
+```json
+{
+  "provider": "openrouter",
+  "messages": [{"role": "user", "content": "Reply with: API works"}],
+  "max_completion_tokens": 256
+}
 ```
 
-The endpoint accepts text messages with `system`, `user`, or `assistant` roles,
-optional `temperature` (0–2), and `max_completion_tokens` (1–8192, default 512).
-Omit `model` to use the configured model; any different model is rejected.
-`stream: true`, tools, images, and unknown fields return 422. This is a supported
-subset of chat completions, not full API compatibility. Responses contain the
-served model, choices, finish reason, and token usage. A token limit may be reached
-before a reasoning model generates visible text; inspect `finish_reason`.
-
-Errors use `{"error": {"code": "...", "message": "..."}}` for provider failures:
-missing key → 503; upstream credentials rejected → 502; upstream rate limit → 429
-(preserving Retry-After); timeout → 504; network/server/invalid response → 502;
-rejected request/model → 400. Request schema errors use FastAPI's 422 format.
-No automatic retries or fallback are implemented. Upstream error bodies and
-credentials are never included in gateway error responses.
-
-The automated suite uses simulated HTTP responses and consumes no API quota.
-An explicit live smoke test sends one request through the ASGI endpoint to Groq:
+Choose `groq` or `openrouter`; omit `provider` to use `GATEWAY_DEFAULT_PROVIDER`
+(default `groq`). Omit `model` to use that provider's configured model. Only the
+configured model is allowed. Send `Authorization: Bearer <team-key>` on requests.
+The response's `model` is the actual served model; `X-Gateway-Provider` is the
+selected upstream. This is text-only, non-streaming chat with one choice.
 
 ```powershell
-.\.venv\Scripts\python.exe scripts/smoke_groq.py
+# Each command makes one real request through the authenticated gateway endpoint.
+.\.venv\Scripts\python.exe scripts/smoke_groq.py --provider groq
+.\.venv\Scripts\python.exe scripts/smoke_groq.py --provider openrouter
 ```
 
-Provider contract: [Groq chat API reference](https://console.groq.com/docs/api-reference).
+The smoke script runs the real ASGI app in-process; it does not require a running
+server. Use Swagger to exercise the server over HTTP. `max_completion_tokens`
+includes reasoning tokens: an exhausted limit can produce no visible answer.
+
+## Team configuration
+
+`GATEWAY_TEAMS` is a JSON object mapping team names to policies:
+
+```json
+{
+  "demo": {
+    "api_key_sha256": "<64-character SHA-256 hash of a random team key>",
+    "allowed_providers": ["groq", "openrouter"]
+  }
+}
+```
+
+Restart after configuration changes. Missing or invalid client keys return 401;
+forbidden providers return 403. No configured teams returns 503 (access stays
+closed). Health and metrics remain public local endpoints. Provider secrets never
+serve as team credentials. In Docker, pass `GATEWAY_TEAMS` and provider settings
+into the container; do not expose the demo client key there.
+
+Both adapters use [chat completions](https://openrouter.ai/docs/api/api-reference/chat/send-chat-completion-request).
+Requests support text messages, `temperature` (0?2), and `max_completion_tokens`
+(1?8192, default 512). Unsupported fields and streaming return 422. Provider error
+bodies are sanitized. See the architecture diagram for error codes. The default
+provider HTTP timeout is 60 seconds per operation; set
+`GATEWAY_PROVIDER_TIMEOUT_SECONDS` to adjust it. No retries or fallback yet.

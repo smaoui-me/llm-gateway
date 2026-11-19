@@ -1,33 +1,106 @@
-# Architecture
+# How the gateway works
 
-Planned flow: HTTP request -> team authentication -> policy/enrichment -> rate
-and budget reservation -> tier routing -> retry/circuit breaker -> provider
-adapter -> normalized response or streaming events -> usage settlement.
+## A request today
 
-Current flow: POST /v1/chat/completions -> text request validation -> configured
-Groq model -> async HTTP call -> normalized response with usage. A lifespan-owned
-HTTP client is shared across requests. Errors are sanitized; rate-limit responses
-preserve Retry-After. No retries, authentication, or streaming are implemented yet.
-Health, OpenAPI docs, and baseline Prometheus metrics remain available without a key.
-Groq is the first upstream; OpenRouter (openrouter/free) is the planned second one.
-Other domain packages are boundaries for future work.
+```mermaid
+flowchart TD
+    A[Your app sends a message and team key] --> B{Valid team key?}
+    B -- No --> C[401: access denied]
+    B -- No teams configured --> D[503: configure teams first]
+    B -- Yes --> E[Choose requested provider or configured default]
+    E --> F{Team allowed to use provider?}
+    F -- No --> G[403: provider forbidden]
+    F -- Yes --> H{Configured model matches?}
+    H -- No --> I[400: unsupported model]
+    H -- Yes --> J{Provider}
+    J -- groq --> K[Groq adapter]
+    J -- openrouter --> L[OpenRouter adapter]
+    K --> M[Shared HTTP transport]
+    L --> M
+    M --> N[Provider reply]
+    N --> O[Same response format: text, actual model, token usage]
+    O --> P[Your app]
+```
 
-Keep provider-specific HTTP formats in `providers`, normalized types in
-`schemas`, and HTTP concerns in `api`. Routing chooses candidates; resilience
-decides whether a candidate can be attempted. Policies describe team access;
-limits enforce it atomically with Redis. Use application lifespan to own shared
-HTTP/Redis clients when these integrations are introduced.
+`provider` chooses the upstream. `model` is optional and must match that upstream's
+configured model. OpenRouter may serve a different free model; the response records
+that actual model. `X-Gateway-Provider` identifies the selected upstream.
 
-## Decisions to preserve during implementation
+## Who owns each key?
 
-- Validate a full YAML snapshot before atomically swapping policy versions.
-- Store team key hashes or secret references; never log credentials.
-- Reserve estimated budget before dispatch and settle actual usage afterward;
-  concurrent requests must not independently spend the same remaining budget.
-- Bound retries with a total request deadline and honor Retry-After.
-- Never restart or fall back after streaming output has reached the caller.
-- Do not log prompts/responses by default; explicitly configure retention and redaction.
-- Avoid request IDs, prompts, and unbounded labels in Prometheus metrics.
-- Protect admin endpoints separately and audit policy changes.
+```mermaid
+flowchart LR
+    Client[Your app: team key] --> Auth[Gateway: SHA-256 key hash and permissions]
+    Auth --> G[Groq adapter]
+    Auth --> O[OpenRouter adapter]
+    Env[Server .env: provider secrets] --> G
+    Env --> O
+    G --> GA[Groq API]
+    O --> OA[OpenRouter API]
+```
 
-The modular router layout follows the [FastAPI application structure guide](https://fastapi.tiangolo.com/tutorial/bigger-applications/).
+Team keys are random tokens. The server checks their hashes. The demo script keeps
+one client key in ignored `.env` for local testing; do not commit it.
+
+## Code map
+
+```mermaid
+flowchart LR
+    API[api/chat.py: HTTP endpoint] --> Auth[core/auth.py: identify team]
+    API --> Route[routing/router.py: check permission and choose provider]
+    Route --> Interface[providers/base.py: shared interface]
+    Interface --> Groq[providers/groq.py]
+    Interface --> OR[providers/openrouter.py]
+    Groq --> HTTP[providers/compatible.py: HTTP and safe errors]
+    OR --> HTTP
+    HTTP --> Schema[schemas/chat.py: validate response]
+    Settings[core/settings.py: env and team policies] --> Auth
+    Settings --> Route
+```
+
+## One shared connection pool
+
+```mermaid
+sequenceDiagram
+    participant App as Gateway
+    participant Pool as HTTP client
+    participant API as Selected provider
+    App->>Pool: Create at startup
+    loop Each authenticated, permitted request
+        App->>Pool: Send one request
+        Pool->>API: Provider key + configured model + messages
+        API-->>Pool: Response or error
+        Pool-->>App: Validated response or sanitized error
+    end
+    App->>Pool: Close at shutdown
+```
+
+## Errors
+
+```mermaid
+flowchart LR
+    Error[Problem] --> Key[Missing provider key: 503]
+    Error --> Auth[Provider rejects server key: 502]
+    Error --> Limit[Provider rate limit: 429 + Retry-After]
+    Error --> Timeout[Timeout: 504]
+    Error --> Network[Network, server or malformed reply: 502]
+    Error --> Input[Invalid client fields: 422]
+```
+
+There is one upstream attempt per request. Team config loads at startup; restart
+after edits. Health and metrics remain unauthenticated local endpoints.
+
+## Still to build
+
+```mermaid
+flowchart LR
+    Team[Team identity: done] --> Rate[Redis rate limits]
+    Rate --> Budget[Reserve budget before sending]
+    Budget --> Retry[Retries with deadline]
+    Retry --> Fallback[Fallback and circuit breaker]
+    Fallback --> Settle[Settle actual token cost]
+    Settle --> Observe[Traces and dashboards]
+```
+
+Future rules: settle budget atomically, never switch providers after streaming
+starts, redact secrets and prompts from logs, and audit admin changes.
