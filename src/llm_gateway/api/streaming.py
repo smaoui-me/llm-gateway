@@ -15,12 +15,21 @@ logger = logging.getLogger("uvicorn.error")
 class ChatStreamingResponse(Response):
     media_type = "text/event-stream"
 
-    def __init__(self, provider: Provider, body: ChatRequest, name: str, team: str):
+    def __init__(
+        self,
+        provider: Provider,
+        body: ChatRequest,
+        name: str,
+        team: str,
+        *,
+        headers: dict[str, str] | None = None,
+    ):
         super().__init__(content=b"")
         self.provider = provider
         self.body_request = body
         self.name = name
         self.team = team
+        self.limit_headers = headers or {}
 
     async def __call__(self, scope, receive, send):
         stream = None
@@ -35,7 +44,9 @@ class ChatStreamingResponse(Response):
                             stream = await self.provider.open_stream(self.body_request)
                         except ProviderError as exc:
                             outcome = "error"
-                            headers = {"Retry-After": exc.retry_after} if exc.retry_after else {}
+                            headers = {**self.limit_headers, **exc.headers}
+                            if exc.retry_after:
+                                headers["Retry-After"] = exc.retry_after
                             await JSONResponse(
                                 {"error": {"code": exc.code, "message": exc.message}},
                                 status_code=exc.status,
@@ -46,6 +57,7 @@ class ChatStreamingResponse(Response):
                             stream.events(),
                             media_type="text/event-stream",
                             headers={
+                                **self.limit_headers,
                                 "X-Gateway-Provider": self.name,
                                 "Cache-Control": "no-cache",
                                 "X-Accel-Buffering": "no",

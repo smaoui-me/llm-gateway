@@ -1,0 +1,94 @@
+{
+  "generated_at_utc": "2026-11-20T00:05:35.781633+00:00",
+  "environment": {
+    "python": "3.14.0",
+    "os": "Windows",
+    "machine": "AMD64",
+    "cpu_count": 16
+  },
+  "scope": "In-process ASGI gateways; real Redis; mocked LLM; no provider spending.",
+  "latency_note": "Includes local queueing, auth, Redis, and mock response; excludes semaphore wait. Not production overhead.",
+  "results": [
+    {
+      "dimension": "requests",
+      "requests": 5000,
+      "concurrency": 200,
+      "gateway_instances": 2,
+      "accepted": 25,
+      "rejected": 4975,
+      "provider_calls": 25,
+      "status_counts": {
+        "200": 25,
+        "429": 4975
+      },
+      "error_codes": {
+        "team_rate_limited": 4975
+      },
+      "admission_upper_bound": 25,
+      "estimated_tokens_per_request": 44,
+      "policy": {
+        "requests_per_minute": 1,
+        "tokens_per_minute": 1000000,
+        "request_burst": 25,
+        "token_burst": 220000
+      },
+      "duration_seconds": 22.189,
+      "latency": {
+        "p50_ms": 772.52,
+        "p95_ms": 901.215,
+        "p99_ms": 966.426,
+        "mean_ms": 769.487
+      },
+      "checks": {
+        "no_overshoot": true,
+        "initial_capacity_available": true,
+        "only_expected_statuses": true,
+        "denials_never_reached_provider": true,
+        "retry_after_on_all_denials": true,
+        "nonnegative_buckets": true
+      },
+      "passed": true
+    },
+    {
+      "dimension": "tokens",
+      "requests": 5000,
+      "concurrency": 200,
+      "gateway_instances": 2,
+      "accepted": 25,
+      "rejected": 4975,
+      "provider_calls": 25,
+      "status_counts": {
+        "200": 25,
+        "429": 4975
+      },
+      "error_codes": {
+        "team_rate_limited": 4975
+      },
+      "admission_upper_bound": 25,
+      "estimated_tokens_per_request": 44,
+      "policy": {
+        "requests_per_minute": 1000000,
+        "tokens_per_minute": 1,
+        "request_burst": 5000,
+        "token_burst": 1100
+      },
+      "duration_seconds": 22.959,
+      "latency": {
+        "p50_ms": 754.482,
+        "p95_ms": 949.974,
+        "p99_ms": 1045.521,
+        "mean_ms": 766.634
+      },
+      "checks": {
+        "no_overshoot": true,
+        "initial_capacity_available": true,
+        "only_expected_statuses": true,
+        "denials_never_reached_provider": true,
+        "retry_after_on_all_denials": true,
+        "nonnegative_buckets": true
+      },
+      "passed": true
+    }
+  ],
+  "passed": true
+}

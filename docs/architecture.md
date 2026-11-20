@@ -12,7 +12,9 @@ flowchart TD
     F -- No --> G[403: provider forbidden]
     F -- Yes --> H{Configured model matches?}
     H -- No --> I[400: unsupported model]
-    H -- Yes --> J{Provider}
+    H -- Yes --> Limits{Redis admission allowed?}
+    Limits -- No --> RateError[429 or 503 before provider work]
+    Limits -- Yes or disabled --> J{Provider}
     J -- groq --> K[Groq adapter]
     J -- openrouter --> L[OpenRouter adapter]
     K --> M[Shared HTTP transport]
@@ -112,7 +114,7 @@ after edits. Health and metrics remain unauthenticated local endpoints.
 
 ```mermaid
 flowchart LR
-    Team[Team identity: done] --> Rate[Redis rate limits]
+    Team[Team identity: done] --> Rate[Redis admission limits: done]
     Rate --> Budget[Reserve budget before sending]
     Budget --> Retry[Retries with deadline]
     Retry --> Fallback[Fallback and circuit breaker]

@@ -3,9 +3,9 @@
 A foundation for a multi-provider LLM API gateway with per-team rate limits,
 budgets, fallback routing, and unified observability. Python 3.11+ and FastAPI.
 
-**Status: authenticated multi-provider chat with streaming.** Groq and OpenRouter share one
-endpoint with team permissions and explicit routing. Redis rate limits,
-budgets, automatic fallback, and request dashboards are still planned.
+**Status: authenticated chat, streaming, and Redis rate limits.** Groq and OpenRouter share one
+endpoint with team permissions, routing, and optional Redis admission limits.
+Budgets, automatic fallback, and request dashboards are still planned.
 
 ```mermaid
 flowchart LR
@@ -42,9 +42,9 @@ On macOS/Linux use `.venv/bin/python` and `cp` instead.
 
 ## Local infrastructure
 
-To use chat in Docker, pass `GROQ_API_KEY`, `GROQ_MODEL`, and `GROQ_BASE_URL`
-to the gateway container via environment configuration. The default Compose
-file does not inject your local `.env` into the container.
+Compose passes team policies and provider credentials from `.env` to the gateway,
+enables rate limits, and connects it to Redis. The demo client key stays outside
+the container. Configure `.env` before starting the stack.
 
 ```powershell
 docker compose up --build -d
@@ -54,7 +54,7 @@ docker compose down
 Services: gateway on 8000, Redis on 6379, Prometheus on 9090, Grafana on 3000.
 Grafana starts with its default local login `admin` / `admin` and prompts for a
 password change. Prometheus is provisioned as its data source. Redis is available
-for Phase 2 but the application does not connect to it yet. Ports bind to loopback;
+for per-team request and estimated-token admission limits. Ports bind to loopback;
 this configuration is for local development. Grafana data persists in a volume.
 
 ## Structure
@@ -79,8 +79,7 @@ docs/              Architecture and implementation roadmap
 
 Start with [the roadmap](docs/roadmap.md) and [architecture](docs/architecture.md).
 Dependencies use bounded version ranges; introduce a lockfile before deployments.
-Never commit `.env` files or provider/team keys. GitHub hosting and deployment
-are not configured by this scaffold.
+Never commit `.env` files or provider/team keys. This Compose stack is local development infrastructure.
 
 ## Test chat
 
@@ -129,8 +128,8 @@ includes reasoning tokens: an exhausted limit can produce no visible answer.
 Restart after configuration changes. Missing or invalid client keys return 401;
 forbidden providers return 403. No configured teams returns 503 (access stays
 closed). Health and metrics remain public local endpoints. Provider secrets never
-serve as team credentials. In Docker, pass `GATEWAY_TEAMS` and provider settings
-into the container; do not expose the demo client key there.
+serve as team credentials. Compose passes `GATEWAY_TEAMS` and provider settings
+into the container; the demo client key stays local.
 
 Both adapters use [chat completions](https://openrouter.ai/docs/api/api-reference/chat/send-chat-completion-request).
 Requests support text messages, `temperature` (0?2), and `max_completion_tokens`
@@ -152,3 +151,23 @@ Text prints as it arrives. Ctrl+C disconnects and the gateway closes the upstrea
 connection. Final usage is forwarded when available; missing usage remains unknown.
 After headers are sent, failures appear as SSE error events with HTTP 200. Clients
 must check for errors before treating DONE as a successful generation.
+
+## Redis limits and evaluation
+
+```powershell
+docker compose up -d redis
+$env:TEST_REDIS_URL = 'redis://127.0.0.1:6379/0'
+.\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe scripts/evaluate_rate_limits.py --requests 5000 --concurrency 200
+```
+
+Set `GATEWAY_RATE_LIMIT_ENABLED=true` in `.env` and restart to enforce limits
+on local chat requests. Defaults: 60 requests and 10,000 estimated tokens of burst
+capacity, refilling at those rates per minute. Token charges reserve the prompt
+estimate plus maximum output and are not refunded yet.
+
+See [rate-limit diagrams, setup, and evaluation](docs/rate-limits.md). Evaluation
+uses real Redis and a mock provider, writes `artifacts/rate-limits.json`, and exits
+nonzero on failed correctness checks. CI runs real Redis tests and uploads reports.
+See [measured results](docs/evaluations/rate-limits.md) and
+[acceptance criteria for upcoming milestones](docs/testing.md).

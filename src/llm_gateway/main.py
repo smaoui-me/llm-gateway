@@ -10,6 +10,7 @@ from prometheus_client import make_asgi_app
 from llm_gateway.api.chat import router as chat_router
 from llm_gateway.api.health import router
 from llm_gateway.core.settings import Settings
+from llm_gateway.limits.redis import RedisRateLimiter, redis_client
 from llm_gateway.providers.base import ProviderError
 from llm_gateway.providers.groq import GroqProvider
 from llm_gateway.providers.openrouter import OpenRouterProvider
@@ -23,6 +24,20 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        redis = None
+        app.state.rate_limiter = None
+        if settings.rate_limit_enabled:
+            redis = redis_client(
+                settings.redis_url.get_secret_value(),
+                timeout=settings.redis_timeout_seconds,
+                max_connections=settings.redis_max_connections,
+            )
+            app.state.rate_limiter = RedisRateLimiter(
+                redis,
+                settings.rate_limit_namespace,
+                max_in_flight=settings.redis_max_connections,
+                wait_timeout=settings.redis_timeout_seconds,
+            )
         async with httpx.AsyncClient(transport=transport, follow_redirects=False) as client:
             app.state.groq = GroqProvider(client, settings)
             app.state.router = Router(
@@ -32,14 +47,20 @@ def create_app(
                     "openrouter": OpenRouterProvider(client, settings),
                 },
             )
-            yield
+            try:
+                yield
+            finally:
+                if redis is not None:
+                    await redis.aclose()
 
     app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)
     app.state.settings = settings
 
     @app.exception_handler(ProviderError)
     async def provider_error_handler(request, exc: ProviderError):
-        headers = {"Retry-After": exc.retry_after} if exc.retry_after else {}
+        headers = dict(exc.headers)
+        if exc.retry_after:
+            headers["Retry-After"] = exc.retry_after
         if exc.status == 401:
             headers["WWW-Authenticate"] = "Bearer"
         return JSONResponse(

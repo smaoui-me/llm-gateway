@@ -15,9 +15,7 @@ model_tiers:
   standard:
     # Resolve actual provider model IDs from environment during implementation.
     chain:
-      - provider: openai
-        model_env: OPENAI_MODEL
-      - provider: anthropic
-        model_env: ANTHROPIC_MODEL
-      - provider: ollama
-        model_env: OLLAMA_MODEL
+      - provider: groq
+        model_env: GROQ_MODEL
+      - provider: openrouter
+        model_env: OPENROUTER_MODEL

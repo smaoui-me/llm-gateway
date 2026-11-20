@@ -4,10 +4,19 @@ from pydantic import BaseModel, ConfigDict, Field, HttpUrl, SecretStr, model_val
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+class RateLimitPolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    requests_per_minute: int = Field(default=60, ge=1, le=1_000_000, strict=True)
+    tokens_per_minute: int = Field(default=10_000, ge=1, le=1_000_000_000, strict=True)
+    request_burst: int = Field(default=60, ge=1, le=1_000_000, strict=True)
+    token_burst: int = Field(default=10_000, ge=1, le=1_000_000_000, strict=True)
+
+
 class TeamPolicy(BaseModel):
     model_config = ConfigDict(extra="forbid")
     api_key_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     allowed_providers: list[Literal["groq", "openrouter"]] = Field(min_length=1)
+    limits: RateLimitPolicy = Field(default_factory=RateLimitPolicy)
 
 
 class Settings(BaseSettings):
@@ -36,6 +45,11 @@ class Settings(BaseSettings):
     )
     default_provider: Literal["groq", "openrouter"] = "groq"
     teams: dict[str, TeamPolicy] = Field(default_factory=dict)
+    rate_limit_enabled: bool = False
+    redis_url: SecretStr = SecretStr("redis://127.0.0.1:6379/0")
+    redis_timeout_seconds: float = Field(default=1, gt=0, le=10)
+    redis_max_connections: int = Field(default=32, ge=1, le=1000)
+    rate_limit_namespace: str = Field(default="llm-gateway:limits:v1", min_length=1)
 
     @model_validator(mode="after")
     def unique_team_keys(self):

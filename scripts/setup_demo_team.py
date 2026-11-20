@@ -19,6 +19,12 @@ def main():
         "demo": {
             "api_key_sha256": hashlib.sha256(key.encode()).hexdigest(),
             "allowed_providers": ["groq", "openrouter"],
+            "limits": {
+                "requests_per_minute": 60,
+                "request_burst": 60,
+                "tokens_per_minute": 10000,
+                "token_burst": 10000,
+            },
         }
     }
     lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []

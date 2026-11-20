@@ -41,6 +41,9 @@ class CompatibleProvider:
             payload["stream_options"] = {"include_usage": True}
         return key, payload
 
+    def validate(self, request: ChatRequest) -> None:
+        self.prepare(request)
+
     async def complete(self, request: ChatRequest) -> ChatResponse:
         key, payload = self.prepare(request)
         try:

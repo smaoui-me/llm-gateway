@@ -8,6 +8,18 @@ jobs:
     strategy:
       matrix:
         python: ['3.11', '3.12', '3.14']
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    env:
+      TEST_REDIS_URL: redis://127.0.0.1:6379/0
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -17,3 +29,11 @@ jobs:
       - run: python -m ruff check .
       - run: python -m ruff format --check .
       - run: python -m pytest
+      - name: Evaluate concurrent admission
+        if: matrix.python == '3.12'
+        run: python scripts/evaluate_rate_limits.py --requests 1000 --concurrency 100
+      - uses: actions/upload-artifact@v4
+        if: matrix.python == '3.12' && always()
+        with:
+          name: rate-limit-evaluation
+          path: artifacts/rate-limits.json

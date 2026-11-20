@@ -1,6 +1,17 @@
 services:
   gateway:
     build: .
+    environment:
+      GATEWAY_TEAMS: ${GATEWAY_TEAMS:-{}}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-20b}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      OPENROUTER_MODEL: ${OPENROUTER_MODEL:-openrouter/free}
+      GATEWAY_RATE_LIMIT_ENABLED: "true"
+      GATEWAY_REDIS_URL: redis://redis:6379/0
+    depends_on:
+      redis:
+        condition: service_healthy
     ports:
       - "127.0.0.1:8000:8000"
     healthcheck:

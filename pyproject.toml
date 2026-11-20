@@ -15,6 +15,7 @@ dependencies = [
   "uvicorn>=0.34,<1",
   "pydantic-settings>=2.8,<3",
   "prometheus-client>=0.21,<1",
+  "redis>=5.2,<9",
 ]
 
 [project.optional-dependencies]
@@ -25,6 +26,7 @@ packages = ["src/llm_gateway"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = ["redis: requires a real Redis server configured with TEST_REDIS_URL"]
 
 [tool.ruff]
 target-version = "py311"

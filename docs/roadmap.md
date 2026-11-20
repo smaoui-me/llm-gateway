@@ -16,9 +16,9 @@ flowchart TD
     classDef done fill:#dcfce7,stroke:#15803d,color:#14532d
     classDef next fill:#fef3c7,stroke:#b45309,color:#78350f
     classDef later fill:#f1f5f9,stroke:#64748b,color:#0f172a
-    class A,B,C,D done
-    class E next
-    class F,G,H,I,J later
+    class A,B,C,D,E done
+    class F next
+    class G,H,I,J later
 ```
 
 ## Why each stage matters
@@ -38,7 +38,8 @@ flowchart LR
 ```mermaid
 flowchart LR
     Change[Code change] --> Local[Mock HTTP tests: no API credits]
-    Local --> CI[Lint, format and CI checks]
+    Local --> Redis[Real Redis tests and concurrency evaluation]
+    Redis --> CI[Lint, format and CI checks]
     CI --> Live[Optional small live test per provider]
     Live --> Review[Review results]
 ```
@@ -49,3 +50,10 @@ fallback yet. The 5,000-client target is a future measurement, not a current cla
 
 Streaming is implemented for both providers, with usage summaries, error events,
 and upstream cleanup on disconnect. See [the streaming guide](streaming.md).
+
+Redis admission limits and a two-instance evaluation are implemented. Token
+charges currently use estimates without refunds. Next: exact usage reconciliation
+and budget reservations. See [rate-limit diagrams and evaluation](rate-limits.md).
+
+See [test coverage and future milestone acceptance criteria](testing.md) for
+the checks each stage must satisfy.
