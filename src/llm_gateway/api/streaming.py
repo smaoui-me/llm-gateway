@@ -6,7 +6,9 @@ import logging
 import anyio
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
+from llm_gateway.budgets.attempt import BudgetAttempt
 from llm_gateway.providers.base import Provider, ProviderError
+from llm_gateway.providers.stream import encode_event
 from llm_gateway.schemas.chat import ChatRequest
 
 logger = logging.getLogger("uvicorn.error")
@@ -23,6 +25,7 @@ class ChatStreamingResponse(Response):
         team: str,
         *,
         headers: dict[str, str] | None = None,
+        budget: BudgetAttempt | None = None,
     ):
         super().__init__(content=b"")
         self.provider = provider
@@ -30,6 +33,7 @@ class ChatStreamingResponse(Response):
         self.name = name
         self.team = team
         self.limit_headers = headers or {}
+        self.budget = budget
 
     async def __call__(self, scope, receive, send):
         stream = None
@@ -41,6 +45,8 @@ class ChatStreamingResponse(Response):
                     nonlocal stream, outcome
                     try:
                         try:
+                            if self.budget:
+                                await self.budget.dispatch()
                             stream = await self.provider.open_stream(self.body_request)
                         except ProviderError as exc:
                             outcome = "error"
@@ -53,8 +59,21 @@ class ChatStreamingResponse(Response):
                                 headers=headers,
                             )(scope, receive, send)
                             return
+
+                        async def events():
+                            async for event in stream.events():
+                                if event == b"data: [DONE]\n\n" and self.budget:
+                                    usage = stream.usage if stream.outcome == "completed" else None
+                                    try:
+                                        await self.budget.finish(usage)
+                                    except ProviderError as exc:
+                                        yield encode_event(
+                                            {"error": {"code": exc.code, "message": exc.message}}
+                                        )
+                                yield event
+
                         await StreamingResponse(
-                            stream.events(),
+                            events(),
                             media_type="text/event-stream",
                             headers={
                                 **self.limit_headers,
@@ -76,9 +95,16 @@ class ChatStreamingResponse(Response):
                         tasks.cancel_scope.cancel()
                         break
         finally:
-            if stream is not None:
-                with anyio.move_on_after(5, shield=True):
-                    await stream.aclose()
+            try:
+                if stream is not None:
+                    with anyio.move_on_after(5, shield=True):
+                        await stream.aclose()
+            finally:
+                if self.budget:
+                    # Complete usage remains authoritative even if sending DONE failed.
+                    if stream and stream.outcome == "completed" and stream.usage:
+                        self.budget.actual = stream.usage.total_tokens
+                    await self.budget.cleanup()
             # Usage is per request, never shared between concurrent streams. Missing is unknown.
             logger.info(
                 "gateway_stream %s",

@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class Message(BaseModel):
@@ -33,9 +33,15 @@ class Choice(BaseModel):
 
 
 class Usage(BaseModel):
-    prompt_tokens: int = Field(ge=0)
-    completion_tokens: int = Field(ge=0)
-    total_tokens: int = Field(ge=0)
+    prompt_tokens: int = Field(ge=0, le=9_000_000_000_000_000, strict=True)
+    completion_tokens: int = Field(ge=0, le=9_000_000_000_000_000, strict=True)
+    total_tokens: int = Field(ge=0, le=9_000_000_000_000_000, strict=True)
+
+    @model_validator(mode="after")
+    def consistent_totals(self):
+        if self.total_tokens != self.prompt_tokens + self.completion_tokens:
+            raise ValueError("Total tokens must equal prompt plus completion tokens.")
+        return self
 
 
 class ChatResponse(BaseModel):

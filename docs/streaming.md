@@ -78,8 +78,10 @@ flowchart LR
 ```
 
 Logs include team, provider, served model, outcome, and token counts. They do not
-contain prompts, generated text, or keys. Usage is request-local; persistent
-spending records and budget enforcement are later milestones.
+contain prompts, generated text, or keys. Usage is request-local. Configured
+teams now use [durable token budgets](budgets.md): completed streams with validated
+usage settle their reservation; incomplete streams and missing usage retain it.
+Monetary accounting remains future work.
 
 ## Try it locally
 

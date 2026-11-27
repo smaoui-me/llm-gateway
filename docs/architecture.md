@@ -14,13 +14,16 @@ flowchart TD
     H -- No --> I[400: unsupported model]
     H -- Yes --> Limits{Redis admission allowed?}
     Limits -- No --> RateError[429 or 503 before provider work]
-    Limits -- Yes or disabled --> J{Provider}
+    Limits -- Yes or disabled --> Budget{PostgreSQL budget reservation if configured}
+    Budget -- Exhausted or unavailable --> BudgetError[429 or 503 before provider work]
+    Budget -- Reserved or not configured --> J{Provider}
     J -- groq --> K[Groq adapter]
     J -- openrouter --> L[OpenRouter adapter]
     K --> M[Shared HTTP transport]
     L --> M
     M --> N[Provider reply]
-    N --> O[Same response format: text, actual model, token usage]
+    N --> Settle[Settle confirmed usage; retain unknown charges]
+    Settle --> O[Same response format: text, actual model, token usage]
     O --> P[Your app]
 ```
 
@@ -115,12 +118,14 @@ after edits. Health and metrics remain unauthenticated local endpoints.
 ```mermaid
 flowchart LR
     Team[Team identity: done] --> Rate[Redis admission limits: done]
-    Rate --> Budget[Reserve budget before sending]
+    Rate --> Budget[PostgreSQL token reservations and settlement: done]
     Budget --> Retry[Retries with deadline]
     Retry --> Fallback[Fallback and circuit breaker]
     Fallback --> Settle[Settle actual token cost]
     Settle --> Observe[Traces and dashboards]
 ```
 
-Future rules: settle budget atomically, never switch providers after streaming
-starts, redact secrets and prompts from logs, and audit admin changes.
+Budget transactions and operator reconciliation are implemented. See
+[budgets and manual testing](budgets.md). Future rules: never switch providers
+after streaming starts, account for each retry, redact secrets and prompts from
+logs, and audit policy administration changes.

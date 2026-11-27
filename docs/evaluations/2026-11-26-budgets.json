@@ -1,0 +1,126 @@
+{
+  "generated_at_utc": "2026-11-26T18:15:18.441723+00:00",
+  "environment": {
+    "python": "3.14.0",
+    "os": "Windows",
+    "cpu_count": 16
+  },
+  "scope": "Two in-process ASGI applications; real PostgreSQL; mocked LLM; rate limiter disabled to isolate budgets.",
+  "pool_size_per_application": 8,
+  "database_timeout_seconds": 15,
+  "latency_scope": "Includes admission queue, database and mock response; excludes load-generator semaphore wait.",
+  "results": [
+    {
+      "scenario": "exact",
+      "requests": 1000,
+      "concurrency": 100,
+      "accepted": 25,
+      "denied": 975,
+      "provider_calls": 25,
+      "status_counts": {
+        "200": 25,
+        "429": 975
+      },
+      "error_codes": {
+        "team_budget_exhausted": 975
+      },
+      "daily_budget": 1100,
+      "estimate_per_request": 44,
+      "consumed_tokens": 1100,
+      "reserved_tokens": 0,
+      "duration_seconds": 9.405,
+      "latency_ms": {
+        "p50": 839.07,
+        "p95": 1084.726,
+        "p99": 2587.805,
+        "mean": 891.08
+      },
+      "checks": {
+        "only_expected_responses": true,
+        "no_provider_calls_after_denial": true,
+        "no_oversubscription": true,
+        "correct_held_tokens": true,
+        "correct_consumed_tokens": true,
+        "all_reservations_finalized": true,
+        "initial_capacity_used": true,
+        "expected_admission_bound": true
+      },
+      "passed": true
+    },
+    {
+      "scenario": "refund",
+      "requests": 1000,
+      "concurrency": 100,
+      "accepted": 122,
+      "denied": 878,
+      "provider_calls": 122,
+      "status_counts": {
+        "200": 122,
+        "429": 878
+      },
+      "error_codes": {
+        "team_budget_exhausted": 878
+      },
+      "daily_budget": 1100,
+      "estimate_per_request": 44,
+      "consumed_tokens": 610,
+      "reserved_tokens": 0,
+      "duration_seconds": 12.275,
+      "latency_ms": {
+        "p50": 940.397,
+        "p95": 2761.328,
+        "p99": 3079.416,
+        "mean": 1132.952
+      },
+      "checks": {
+        "only_expected_responses": true,
+        "no_provider_calls_after_denial": true,
+        "no_oversubscription": true,
+        "correct_held_tokens": true,
+        "correct_consumed_tokens": true,
+        "all_reservations_finalized": true,
+        "initial_capacity_used": true,
+        "expected_admission_bound": true
+      },
+      "passed": true
+    },
+    {
+      "scenario": "unknown",
+      "requests": 1000,
+      "concurrency": 100,
+      "accepted": 25,
+      "denied": 975,
+      "provider_calls": 25,
+      "status_counts": {
+        "200": 25,
+        "429": 975
+      },
+      "error_codes": {
+        "team_budget_exhausted": 975
+      },
+      "daily_budget": 1100,
+      "estimate_per_request": 44,
+      "consumed_tokens": 0,
+      "reserved_tokens": 1100,
+      "duration_seconds": 9.051,
+      "latency_ms": {
+        "p50": 812.724,
+        "p95": 975.0,
+        "p99": 2406.791,
+        "mean": 859.736
+      },
+      "checks": {
+        "only_expected_responses": true,
+        "no_provider_calls_after_denial": true,
+        "no_oversubscription": true,
+        "correct_held_tokens": true,
+        "correct_consumed_tokens": true,
+        "all_reservations_finalized": true,
+        "initial_capacity_used": true,
+        "expected_admission_bound": true
+      },
+      "passed": true
+    }
+  ],
+  "passed": true
+}

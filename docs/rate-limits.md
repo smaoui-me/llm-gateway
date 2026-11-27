@@ -102,7 +102,7 @@ flowchart LR
     Output[max_completion_tokens] --> Sum
     Sum --> Deduct[Deduct before provider dispatch]
     Deduct --> End[No refund in this milestone]
-    Actual[Actual usage from provider] --> Future[Future budget settlement]
+    Actual[Actual usage from provider] --> Budget[Separate PostgreSQL budget settlement]
 ```
 
 The estimate is 8 + sum(message UTF-8 bytes + 16) + max_completion_tokens. It is

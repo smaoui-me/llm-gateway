@@ -16,9 +16,9 @@ flowchart TD
     classDef done fill:#dcfce7,stroke:#15803d,color:#14532d
     classDef next fill:#fef3c7,stroke:#b45309,color:#78350f
     classDef later fill:#f1f5f9,stroke:#64748b,color:#0f172a
-    class A,B,C,D,E done
-    class F next
-    class G,H,I,J later
+    class A,B,C,D,E,F done
+    class G next
+    class H,I,J later
 ```
 
 ## Why each stage matters
@@ -52,8 +52,11 @@ Streaming is implemented for both providers, with usage summaries, error events,
 and upstream cleanup on disconnect. See [the streaming guide](streaming.md).
 
 Redis admission limits and a two-instance evaluation are implemented. Token
-charges currently use estimates without refunds. Next: exact usage reconciliation
-and budget reservations. See [rate-limit diagrams and evaluation](rate-limits.md).
+charges currently use estimates without refunds. Separate PostgreSQL daily token
+budgets now reserve capacity and settle confirmed usage; unknown usage stays held
+for explicit reconciliation. See [budget diagrams and testing walkthrough](budgets.md).
+Monetary accounting remains future work. Next: bounded retries and permitted-provider
+fallback, preserving budget accounting for every potentially billable attempt.
 
 See [test coverage and future milestone acceptance criteria](testing.md) for
 the checks each stage must satisfy.

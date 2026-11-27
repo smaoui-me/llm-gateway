@@ -5,7 +5,8 @@ budgets, fallback routing, and unified observability. Python 3.11+ and FastAPI.
 
 **Status: authenticated chat, streaming, and Redis rate limits.** Groq and OpenRouter share one
 endpoint with team permissions, routing, and optional Redis admission limits.
-Budgets, automatic fallback, and request dashboards are still planned.
+Optional PostgreSQL daily token budgets reserve and settle usage. Monetary budgets,
+automatic fallback, and request dashboards are still planned.
 
 ```mermaid
 flowchart LR
@@ -52,6 +53,8 @@ docker compose down
 ```
 
 Services: gateway on 8000, Redis on 6379, Prometheus on 9090, Grafana on 3000.
+PostgreSQL runs on 5432 with a persistent volume; a migration service prepares
+the budget schema before the containerized gateway starts.
 Grafana starts with its default local login `admin` / `admin` and prompts for a
 password change. Prometheus is provisioned as its data source. Redis is available
 for per-team request and estimated-token admission limits. Ports bind to loopback;
@@ -67,7 +70,8 @@ src/llm_gateway/
   providers/       Provider adapters
   policies/        Team permissions and enrichment
   routing/         Model tiers and fallback selection
-  limits/          Rate limiting and budgets
+  limits/          Redis rate admission
+  budgets/         PostgreSQL token reservations, settlement and migrations
   resilience/      Retries, health, and circuit breakers
   observability/   Traces, metrics, and logging
 config/            Example policy design (not loaded yet)
@@ -171,3 +175,19 @@ uses real Redis and a mock provider, writes `artifacts/rate-limits.json`, and ex
 nonzero on failed correctness checks. CI runs real Redis tests and uploads reports.
 See [measured results](docs/evaluations/rate-limits.md) and
 [acceptance criteria for upcoming milestones](docs/testing.md).
+
+## Daily token budgets
+
+See [budget diagrams and the detailed test walkthrough](docs/budgets.md) for
+setup, JSON/streaming checks, budget exhaustion, cancellation, outages, and
+operator reconciliation. Budgeted teams require PostgreSQL; database failures
+block admission, and unknown usage remains reserved. There is no alternate store.
+
+```powershell
+docker compose up -d postgres redis
+# Set GATEWAY_DATABASE_URL in .env first (see the guide).
+.\.venv\Scripts\python.exe -m llm_gateway.budgets migrate
+.\.venv\Scripts\python.exe scripts/configure_budget.py --team demo --daily-tokens 2000
+# Restart the gateway, then inspect without making an LLM call:
+.\.venv\Scripts\python.exe scripts/check_budget.py
+```

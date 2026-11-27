@@ -1,14 +1,16 @@
 """Application factory and ASGI entry point."""
 
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 
 import httpx
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from prometheus_client import make_asgi_app
 
+from llm_gateway.api.budget import router as budget_router
 from llm_gateway.api.chat import router as chat_router
 from llm_gateway.api.health import router
+from llm_gateway.budgets.store import BudgetStore
 from llm_gateway.core.settings import Settings
 from llm_gateway.limits.redis import RedisRateLimiter, redis_client
 from llm_gateway.providers.base import ProviderError
@@ -24,21 +26,33 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        redis = None
         app.state.rate_limiter = None
-        if settings.rate_limit_enabled:
-            redis = redis_client(
-                settings.redis_url.get_secret_value(),
-                timeout=settings.redis_timeout_seconds,
-                max_connections=settings.redis_max_connections,
+        app.state.budget_store = None
+        async with AsyncExitStack() as resources:
+            if any(team.budget for team in settings.teams.values()):
+                app.state.budget_store = BudgetStore(
+                    settings.database_url.get_secret_value(),
+                    pool_size=settings.database_pool_size,
+                    timeout=settings.database_timeout_seconds,
+                )
+                await app.state.budget_store.open()
+                resources.push_async_callback(app.state.budget_store.close)
+            if settings.rate_limit_enabled:
+                redis = redis_client(
+                    settings.redis_url.get_secret_value(),
+                    timeout=settings.redis_timeout_seconds,
+                    max_connections=settings.redis_max_connections,
+                )
+                resources.push_async_callback(redis.aclose)
+                app.state.rate_limiter = RedisRateLimiter(
+                    redis,
+                    settings.rate_limit_namespace,
+                    max_in_flight=settings.redis_max_connections,
+                    wait_timeout=settings.redis_timeout_seconds,
+                )
+            client = await resources.enter_async_context(
+                httpx.AsyncClient(transport=transport, follow_redirects=False)
             )
-            app.state.rate_limiter = RedisRateLimiter(
-                redis,
-                settings.rate_limit_namespace,
-                max_in_flight=settings.redis_max_connections,
-                wait_timeout=settings.redis_timeout_seconds,
-            )
-        async with httpx.AsyncClient(transport=transport, follow_redirects=False) as client:
             app.state.groq = GroqProvider(client, settings)
             app.state.router = Router(
                 settings,
@@ -47,11 +61,7 @@ def create_app(
                     "openrouter": OpenRouterProvider(client, settings),
                 },
             )
-            try:
-                yield
-            finally:
-                if redis is not None:
-                    await redis.aclose()
+            yield
 
     app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)
     app.state.settings = settings
@@ -71,6 +81,7 @@ def create_app(
 
     app.include_router(router)
     app.include_router(chat_router)
+    app.include_router(budget_router)
     # Baseline Python/process metrics; request instrumentation comes in Phase 4.
     app.mount("/metrics", make_asgi_app())
     return app

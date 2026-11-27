@@ -12,11 +12,17 @@ class RateLimitPolicy(BaseModel):
     token_burst: int = Field(default=10_000, ge=1, le=1_000_000_000, strict=True)
 
 
+class BudgetPolicy(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    daily_tokens: int = Field(ge=1, le=1_000_000_000_000, strict=True)
+
+
 class TeamPolicy(BaseModel):
     model_config = ConfigDict(extra="forbid")
     api_key_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
     allowed_providers: list[Literal["groq", "openrouter"]] = Field(min_length=1)
     limits: RateLimitPolicy = Field(default_factory=RateLimitPolicy)
+    budget: BudgetPolicy | None = None
 
 
 class Settings(BaseSettings):
@@ -50,6 +56,9 @@ class Settings(BaseSettings):
     redis_timeout_seconds: float = Field(default=1, gt=0, le=10)
     redis_max_connections: int = Field(default=32, ge=1, le=1000)
     rate_limit_namespace: str = Field(default="llm-gateway:limits:v1", min_length=1)
+    database_url: SecretStr = SecretStr("")
+    database_pool_size: int = Field(default=8, ge=1, le=64)
+    database_timeout_seconds: float = Field(default=5, gt=0, le=30)
 
     @model_validator(mode="after")
     def unique_team_keys(self):
@@ -58,4 +67,9 @@ class Settings(BaseSettings):
             raise ValueError("Each team must have a unique API key hash.")
         if any(not name.strip() for name in self.teams):
             raise ValueError("Team names cannot be blank.")
+        if (
+            any(team.budget for team in self.teams.values())
+            and not self.database_url.get_secret_value()
+        ):
+            raise ValueError("GATEWAY_DATABASE_URL is required when a team has a budget.")
         return self
