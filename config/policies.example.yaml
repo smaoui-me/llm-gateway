@@ -1,21 +1,16 @@
-# Design example only: policy loading and hot reload are not implemented yet.
-version: 1
-teams:
-  demo:
-    api_key_env: DEMO_TEAM_API_KEY
-    allowed_tiers: [standard]
-    limits:
-      requests_per_minute: 60
-      tokens_per_minute: 10000
-    budget:
-      daily_usd: 5
-      monthly_usd: 100
-      warning_fraction: 0.8
-model_tiers:
-  standard:
-    # Resolve actual provider model IDs from environment during implementation.
-    chain:
-      - provider: groq
-        model_env: GROQ_MODEL
-      - provider: openrouter
-        model_env: OPENROUTER_MODEL
+# Documentation only: this YAML is not loaded by the application.
+# Runtime configuration uses GATEWAY_TEAMS JSON and validated environment settings.
+# Exactly one selected provider per request. No retry chain or fallback providers.
+team_policy_shape:
+  api_key_sha256: "<64-character SHA-256 hash>"
+  allowed_providers: [groq, openrouter]
+  limits:
+    requests_per_minute: 60
+    tokens_per_minute: 10000
+    request_burst: 60
+    token_burst: 10000
+  budget:
+    daily_tokens: 2000
+# Provider/model selection comes from the request and GROQ_MODEL/OPENROUTER_MODEL.
+# Omitting provider selects GATEWAY_DEFAULT_PROVIDER; it never enables fallback.
+# Monetary budgets, tier chains and hot reload are not implemented.

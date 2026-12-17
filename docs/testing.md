@@ -31,6 +31,8 @@ use unique namespaces/team names and remove only their own data.
 | Load correctness | No overshoot, unexpected statuses, or provider calls after denial | `scripts/evaluate_rate_limits.py` |
 | Budget ledger | Concurrent reservations, duplicate settlement, over-estimate usage, UTC attribution and abrupt worker death | `test_budget_store.py` |
 | Budget API | JSON/SSE settlement, unknown usage, cancellation, safe outage behavior and team authentication | `test_budget_api.py` |
+| Strict failure handling | One provider attempt on errors, deadlines, connection closure and safe logs | `test_resilience.py` |
+| Shared circuits | Atomic recovery probe, stale-result fencing, policy conflict and worker coordination | `test_circuit.py` |
 | Budget evaluation | Exact usage, released capacity and retained unknown charges across two apps | `scripts/evaluate_budgets.py` |
 
 See the [recorded rate-limit evaluation](evaluations/rate-limits.md).
@@ -42,9 +44,7 @@ are already implemented.
 
 | Milestone | Main idea | Required tests and evaluation |
 | --- | --- | --- |
-| Retries and fallback | Try another permitted provider when safe | Retry only eligible failures within a deadline; honor Retry-After; never mix answers after streaming starts; cancellation prevents more attempts; fallback obeys team permissions and budget |
-| Circuit breakers | Give failing providers time to recover | Open after configured failures; allow bounded recovery probes across workers; avoid probe stampedes; recover on success; cancellation is not counted as provider failure |
-| Observability | Explain latency, usage, and failures | Metrics reconcile with request outcomes; bounded labels; missing usage remains unknown; logs/traces contain no credentials or prompt text; trace context survives fallback |
+| Distributed traces | Correlate gateway and dependency work | Trace propagation; bounded attributes; no credentials or prompt text; preserve cancellation context |
 | Network load and outages | Measure the whole deployed gateway | Multiple worker processes; healthy and degraded Redis/provider scenarios; streaming cancellation; latency percentiles and error counts; report achieved throughput and test environment before claiming the 5,000-client target |
 
 ```mermaid
@@ -61,3 +61,5 @@ Keep rate limits and financial accounting separate: a rate bucket regulates
 traffic; the PostgreSQL ledger tracks reservations and confirmed token usage.
 Free providers exercise the same token-budget lifecycle. Monetary prices and
 exact billed cost remain future work. See [manual budget tests](budgets.md).
+
+Automatic retries and provider fallback are excluded by design. See [strict failure handling](resilience.md).

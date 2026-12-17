@@ -4,8 +4,10 @@ import anyio
 import httpx
 from pydantic import SecretStr, ValidationError
 
+from llm_gateway.observability.requests import current
 from llm_gateway.providers.base import ProviderError
 from llm_gateway.providers.stream import ProviderStream
+from llm_gateway.resilience.circuit import FAILURES
 from llm_gateway.schemas.chat import ChatRequest, ChatResponse
 
 
@@ -45,7 +47,31 @@ class CompatibleProvider:
         self.prepare(request)
 
     async def complete(self, request: ChatRequest) -> ChatResponse:
+        context = current.get()
+        try:
+            with anyio.fail_after(context.remaining() if context else None):
+                result = await self._complete(request)
+        except TimeoutError as exc:
+            if context:
+                context.provider_outcome = "failure"
+            raise ProviderError(
+                504,
+                "request_deadline_exceeded",
+                "Generation deadline exceeded; usage may be unknown.",
+            ) from exc
+        except ProviderError as exc:
+            if context:
+                context.provider_outcome = "failure" if exc.code in FAILURES else "neutral"
+            raise
+        if context:
+            context.provider_outcome = "success"
+            context.usage = result.usage.total_tokens if result.usage else None
+        return result
+
+    async def _complete(self, request: ChatRequest) -> ChatResponse:
         key, payload = self.prepare(request)
+        if context := current.get():
+            context.attempts += 1
         try:
             response = await self.client.post(
                 f"{str(self.base_url).rstrip('/')}/chat/completions",
@@ -78,6 +104,8 @@ class CompatibleProvider:
             timeout=self.timeout,
         )
         try:
+            if context := current.get():
+                context.attempts += 1
             response = await self.client.send(upstream, stream=True)
         except httpx.TimeoutException as exc:
             raise ProviderError(504, "provider_timeout", f"{self.name} request timed out.") from exc
@@ -96,7 +124,7 @@ class CompatibleProvider:
                 )
             return ProviderStream(response)
         except BaseException:
-            with anyio.CancelScope(shield=True):
+            with anyio.move_on_after(5, shield=True):
                 await response.aclose()
             raise
 

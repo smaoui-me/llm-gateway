@@ -256,7 +256,8 @@ role with only the needed table/sequence permissions for deployment. Keep
 PostgreSQL durability settings enabled and test backup/restore procedures.
 Database persistence is not a substitute for backups or high availability.
 Monetary pricing, automated provider reconciliation, HTTP idempotency, policy
-migration, and automatic retries/fallback remain separate milestones.
+migration and distributed tracing remain separate milestones. Automatic retries
+and fallback are excluded by design; see [failure handling](resilience.md).
 
 Implementation references: [PostgreSQL row locking](https://www.postgresql.org/docs/17/explicit-locking.html)
 and [Psycopg transaction management](https://www.psycopg.org/psycopg3/docs/basic/transactions.html).

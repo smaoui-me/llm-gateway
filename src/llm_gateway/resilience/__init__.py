@@ -1,1 +1,1 @@
-"""Retries, circuit breakers, and provider health monitoring (Phase 3)."""
+"""Distributed circuit admission with explicit errors and no automatic retries."""

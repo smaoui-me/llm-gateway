@@ -1,6 +1,15 @@
+import re
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, HttpUrl, SecretStr, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    HttpUrl,
+    SecretStr,
+    field_validator,
+    model_validator,
+)
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -40,6 +49,11 @@ class Settings(BaseSettings):
         default="openai/gpt-oss-20b", min_length=1, validation_alias="GROQ_MODEL"
     )
     provider_timeout_seconds: float = Field(default=60, gt=0, le=300)
+    request_deadline_seconds: float = Field(default=90, gt=0, le=600)
+    circuit_enabled: bool = False
+    circuit_failure_threshold: int = Field(default=5, ge=1, le=100, strict=True)
+    circuit_cooldown_seconds: float = Field(default=30, gt=0, le=600)
+    circuit_namespace: str = Field(default="llm-gateway:circuits:v1", min_length=1)
     openrouter_api_key: SecretStr = Field(
         default=SecretStr(""), validation_alias="OPENROUTER_API_KEY"
     )
@@ -59,6 +73,15 @@ class Settings(BaseSettings):
     database_url: SecretStr = SecretStr("")
     database_pool_size: int = Field(default=8, ge=1, le=64)
     database_timeout_seconds: float = Field(default=5, gt=0, le=30)
+
+    @field_validator("circuit_failure_threshold", mode="before")
+    @classmethod
+    def parse_circuit_threshold(cls, value):
+        # Environment and dotenv settings are strings. Normalize integer text
+        # while retaining strict rejection of booleans and fractional values.
+        if isinstance(value, str) and re.fullmatch(r"[+-]?[0-9]+", value.strip()):
+            return int(value)
+        return value
 
     @model_validator(mode="after")
     def unique_team_keys(self):

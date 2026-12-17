@@ -1,1 +1,1 @@
-"""Request metrics, tracing, and structured logging (Phase 4)."""
+"""Request IDs, bounded-label metrics, and structured application logs."""

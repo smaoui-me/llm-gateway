@@ -13,9 +13,16 @@ from llm_gateway.api.health import router
 from llm_gateway.budgets.store import BudgetStore
 from llm_gateway.core.settings import Settings
 from llm_gateway.limits.redis import RedisRateLimiter, redis_client
+from llm_gateway.observability.requests import (
+    RequestMetrics,
+    RequestMiddleware,
+    current,
+    mark_error,
+)
 from llm_gateway.providers.base import ProviderError
 from llm_gateway.providers.groq import GroqProvider
 from llm_gateway.providers.openrouter import OpenRouterProvider
+from llm_gateway.resilience.circuit import CircuitBreaker
 from llm_gateway.routing.router import Router
 
 
@@ -28,6 +35,8 @@ def create_app(
     async def lifespan(app: FastAPI):
         app.state.rate_limiter = None
         app.state.budget_store = None
+        app.state.redis = None
+        app.state.circuit = None
         async with AsyncExitStack() as resources:
             if any(team.budget for team in settings.teams.values()):
                 app.state.budget_store = BudgetStore(
@@ -37,13 +46,17 @@ def create_app(
                 )
                 await app.state.budget_store.open()
                 resources.push_async_callback(app.state.budget_store.close)
-            if settings.rate_limit_enabled:
+            if settings.rate_limit_enabled or settings.circuit_enabled:
                 redis = redis_client(
                     settings.redis_url.get_secret_value(),
                     timeout=settings.redis_timeout_seconds,
                     max_connections=settings.redis_max_connections,
                 )
                 resources.push_async_callback(redis.aclose)
+                app.state.redis = redis
+                if settings.circuit_enabled:
+                    app.state.circuit = CircuitBreaker(redis, settings)
+            if settings.rate_limit_enabled:
                 app.state.rate_limiter = RedisRateLimiter(
                     redis,
                     settings.rate_limit_namespace,
@@ -65,9 +78,15 @@ def create_app(
 
     app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)
     app.state.settings = settings
+    metrics = RequestMetrics()
+    app.state.metrics = metrics
+    app.add_middleware(
+        RequestMiddleware, metrics=metrics, deadline_seconds=settings.request_deadline_seconds
+    )
 
     @app.exception_handler(ProviderError)
     async def provider_error_handler(request, exc: ProviderError):
+        mark_error(exc.code)
         headers = dict(exc.headers)
         if exc.retry_after:
             headers["Retry-After"] = exc.retry_after
@@ -75,15 +94,20 @@ def create_app(
             headers["WWW-Authenticate"] = "Bearer"
         return JSONResponse(
             status_code=exc.status,
-            content={"error": {"code": exc.code, "message": exc.message}},
+            content={
+                "error": {
+                    "code": exc.code,
+                    "message": exc.message,
+                    "request_id": current.get().id if current.get() else None,
+                }
+            },
             headers=headers,
         )
 
     app.include_router(router)
     app.include_router(chat_router)
     app.include_router(budget_router)
-    # Baseline Python/process metrics; request instrumentation comes in Phase 4.
-    app.mount("/metrics", make_asgi_app())
+    app.mount("/metrics", make_asgi_app(registry=metrics.registry))
     return app
 
 

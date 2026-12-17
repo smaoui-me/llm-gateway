@@ -1,12 +1,14 @@
 # LLM Gateway
 
 A foundation for a multi-provider LLM API gateway with per-team rate limits,
-budgets, fallback routing, and unified observability. Python 3.11+ and FastAPI.
+budgets, explicit failure handling, and unified observability. Python 3.11+ and FastAPI.
 
-**Status: authenticated chat, streaming, and Redis rate limits.** Groq and OpenRouter share one
+**Status: authenticated chat, streaming, budgets, deadlines and circuit breakers.** Groq and OpenRouter share one
 endpoint with team permissions, routing, and optional Redis admission limits.
-Optional PostgreSQL daily token budgets reserve and settle usage. Monetary budgets,
-automatic fallback, and request dashboards are still planned.
+Optional PostgreSQL daily token budgets reserve and settle usage. Generation deadlines,
+Redis circuit breakers, request IDs, Prometheus metrics and readiness checks are implemented.
+Each request makes at most one provider attempt. Automatic retries and fallback are excluded.
+See [failure handling and manual tests](docs/resilience.md).
 
 ```mermaid
 flowchart LR
@@ -69,11 +71,11 @@ src/llm_gateway/
   schemas/         Unified request/response contracts
   providers/       Provider adapters
   policies/        Team permissions and enrichment
-  routing/         Model tiers and fallback selection
+  routing/         Explicit provider selection and permissions
   limits/          Redis rate admission
   budgets/         PostgreSQL token reservations, settlement and migrations
-  resilience/      Retries, health, and circuit breakers
-  observability/   Traces, metrics, and logging
+  resilience/      Distributed circuit admission
+  observability/   Request IDs, metrics, and structured logging
 config/            Example policy design (not loaded yet)
 infra/             Prometheus and Grafana configuration
 tests/             Unit, integration, and load-test locations
@@ -140,7 +142,7 @@ Requests support text messages, `temperature` (0?2), and `max_completion_tokens`
 (1?8192, default 512). Unsupported fields return 422; streaming is supported. Provider error
 bodies are sanitized. See the architecture diagram for error codes. The default
 provider HTTP timeout is 60 seconds per operation; set
-`GATEWAY_PROVIDER_TIMEOUT_SECONDS` to adjust it. No retries or fallback yet.
+`GATEWAY_PROVIDER_TIMEOUT_SECONDS` to adjust it. No automatic retries or fallback. A separate generation deadline defaults to 90 seconds.
 
 ## Watch a streamed answer
 

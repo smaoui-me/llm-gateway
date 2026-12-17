@@ -1,0 +1,29 @@
+{
+  "date": "2026-12-17",
+  "platform": "Windows",
+  "python": "3.14.0",
+  "tests": 192,
+  "failures": 0,
+  "errors": 0,
+  "skipped": 0,
+  "duration_seconds": 30.246,
+  "redis": "real Redis, isolated test namespaces",
+  "postgres": "real PostgreSQL, dedicated gateway_test database",
+  "provider_transport": "HTTP mocks only; zero live provider calls",
+  "recovery_probe_contenders": 100,
+  "recovery_probe_clients": 2,
+  "required_recovery_probes_admitted": 1,
+  "limits": [
+    "Correctness tests, not a production throughput benchmark",
+    "Windows Python 3.14 and Linux Python 3.12 validated locally; GitHub CI has not run for this uncommitted change"
+  ],
+  "linux_container": {
+    "python": "3.12",
+    "image": "llm-gateway:resilience-check",
+    "tests": 192,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0,
+    "duration_seconds": 25.896
+  }
+}

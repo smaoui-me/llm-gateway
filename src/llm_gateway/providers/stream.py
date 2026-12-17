@@ -2,10 +2,13 @@
 
 import json
 from collections.abc import AsyncIterator
+from time import monotonic
 
 import httpx
 
+from llm_gateway.observability.requests import current, mark_error
 from llm_gateway.providers.base import ProviderError
+from llm_gateway.resilience.circuit import FAILURES
 from llm_gateway.schemas.chat import ChatChunk, Usage
 
 MAX_EVENT_CHARS = 1_048_576
@@ -68,6 +71,9 @@ class ProviderStream:
                             502, "incomplete_stream", "Provider ended without a finish reason."
                         )
                     self.outcome = "completed"
+                    if context := current.get():
+                        context.provider_outcome = "success"
+                        context.usage = self.usage.total_tokens if self.usage else None
                     yield b"data: [DONE]\n\n"
                     return
                 raw = json.loads(data)
@@ -81,12 +87,15 @@ class ProviderStream:
                 if raw.get("usage") is None and isinstance(raw.get("x_groq"), dict):
                     raw["usage"] = raw["x_groq"].get("usage")
                 chunk = ChatChunk.model_validate(raw)
-                current = (chunk.id, chunk.model)
-                if identity is not None and identity != current:
+                chunk_identity = (chunk.id, chunk.model)
+                if identity is not None and identity != chunk_identity:
                     raise ValueError("Stream identity changed")
-                identity = current
+                identity = chunk_identity
                 self.model = chunk.model
                 for choice in chunk.choices:
+                    if choice.delta.content and (context := current.get()):
+                        if context.first_content_seconds is None:
+                            context.first_content_seconds = monotonic() - context.started
                     if choice.finish_reason == "error":
                         raise ProviderError(
                             502, "provider_stream_error", "Provider failed during streaming."
@@ -113,5 +122,8 @@ class ProviderStream:
         except ProviderError as exc:
             error = exc
         self.outcome = "error"
+        mark_error(error.code)
+        if context := current.get():
+            context.provider_outcome = "failure" if error.code in FAILURES else "neutral"
         yield encode_event({"error": {"code": error.code, "message": error.message}})
         yield b"data: [DONE]\n\n"

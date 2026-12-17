@@ -22,6 +22,75 @@ BODY = {"messages": [{"role": "user", "content": "Hi"}], "max_completion_tokens"
 USAGE = {"prompt_tokens": 2, "completion_tokens": 3, "total_tokens": 5}
 
 
+@pytest.mark.parametrize("stream", [False, True])
+def test_generation_deadline_keeps_unknown_usage_held(database_url, budget_team, stream):
+    async def run():
+        calls = []
+
+        async def upstream(request):
+            calls.append(request)
+            await asyncio.sleep(10)
+
+        app = application(database_url, budget_team, upstream, request_deadline_seconds=0.5)
+        async with app.router.lifespan_context(app):
+            # Warm the pool before testing a short generation deadline.
+            await app.state.budget_store.ready()
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test", headers=AUTH
+            ) as client:
+                reply = await client.post("/v1/chat/completions", json={**BODY, "stream": stream})
+                assert reply.status_code == 504
+                assert reply.json()["error"]["code"] == "request_deadline_exceeded"
+                rid = reply.headers["x-budget-reservation-id"]
+                row = (await client.get(f"/v1/budget/reservations/{rid}")).json()
+                assert row["state"] == "uncertain" and row["actual_tokens"] is None
+                summary = (await client.get("/v1/budget")).json()
+                assert summary["reserved_tokens"] > 0 and summary["consumed_tokens"] == 0
+                assert len(calls) == 1
+                assert (await client.get("/readyz")).status_code == 200
+
+    asyncio.run(run())
+
+
+def test_open_circuit_rejects_before_reserving_budget(database_url, budget_team):
+    redis_url = os.environ.get("TEST_REDIS_URL")
+    if not redis_url:
+        pytest.skip("Set TEST_REDIS_URL for combined budget/circuit admission")
+
+    async def run():
+        def upstream(request):
+            pytest.fail("An open circuit must not dispatch")
+
+        app = application(
+            database_url,
+            budget_team,
+            upstream,
+            circuit_enabled=True,
+            circuit_failure_threshold=1,
+            circuit_namespace=f"test:circuit:{uuid4().hex}",
+            redis_url=redis_url,
+        )
+        async with app.router.lifespan_context(app):
+            breaker = app.state.circuit
+            cfg = app.state.settings
+            key = breaker.key("groq", str(cfg.groq_base_url), cfg.groq_model)
+            try:
+                permit = await breaker.acquire("groq", str(cfg.groq_base_url), cfg.groq_model)
+                await permit.finish("failure")
+                async with httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=app), base_url="http://test", headers=AUTH
+                ) as client:
+                    reply = await client.post("/v1/chat/completions", json=BODY)
+                    assert reply.json()["error"]["code"] == "provider_circuit_open"
+                    assert "x-budget-reservation-id" not in reply.headers
+                    summary = (await client.get("/v1/budget")).json()
+                    assert summary["reserved_tokens"] == summary["consumed_tokens"] == 0
+            finally:
+                await app.state.redis.delete(key)
+
+    asyncio.run(run())
+
+
 def application(url, team, handler, limit=1000, **overrides):
     return create_app(
         Settings(

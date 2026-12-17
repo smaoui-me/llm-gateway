@@ -38,6 +38,16 @@ class BudgetStore:
     async def close(self):
         await anyio.to_thread.run_sync(self.pool.close)
 
+    async def ready(self):
+        def check():
+            with self._transaction() as conn:
+                # Check connectivity, schema presence and runtime read access without mutation.
+                conn.execute("SELECT id FROM gateway_budget_reservations LIMIT 0")
+                conn.execute("SELECT team FROM gateway_budget_accounts LIMIT 0")
+                conn.execute("SELECT reservation_id FROM gateway_budget_audit LIMIT 0")
+
+        await self._run(check)
+
     async def _run(self, operation, *args):
         try:
             # Do not abandon an in-flight transaction when its caller is cancelled.

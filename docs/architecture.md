@@ -12,7 +12,9 @@ flowchart TD
     F -- No --> G[403: provider forbidden]
     F -- Yes --> H{Configured model matches?}
     H -- No --> I[400: unsupported model]
-    H -- Yes --> Limits{Redis admission allowed?}
+    H -- Yes --> Circuit{Optional Redis circuit permits request?}
+    Circuit -- No --> CircuitError[503: explicit error before reservation]
+    Circuit -- Yes or disabled --> Limits{Redis admission allowed?}
     Limits -- No --> RateError[429 or 503 before provider work]
     Limits -- Yes or disabled --> Budget{PostgreSQL budget reservation if configured}
     Budget -- Exhausted or unavailable --> BudgetError[429 or 503 before provider work]
@@ -39,7 +41,7 @@ flowchart TD
     Chunks --> Usage[Forward final usage when provided]
     Usage --> Done[Send DONE and close upstream]
     Chunks -- Client disconnects --> Cancel[Cancel read and close upstream]
-    Chunks -- Provider fails --> Error[Safe SSE error then DONE]
+    Chunks -- Provider fails or deadline expires --> Error[Safe SSE error then DONE]
 ```
 
 See [streaming diagrams and walkthrough](streaming.md) for errors, cancellation,
@@ -119,13 +121,12 @@ after edits. Health and metrics remain unauthenticated local endpoints.
 flowchart LR
     Team[Team identity: done] --> Rate[Redis admission limits: done]
     Rate --> Budget[PostgreSQL token reservations and settlement: done]
-    Budget --> Retry[Retries with deadline]
-    Retry --> Fallback[Fallback and circuit breaker]
-    Fallback --> Settle[Settle actual token cost]
-    Settle --> Observe[Traces and dashboards]
+    Budget --> Resilience[Done: deadlines and distributed circuits]
+    Resilience --> Observe[Done: request IDs, metrics and readiness]
+    Observe --> Next[Next: distributed traces and deployment hardening]
 ```
 
 Budget transactions and operator reconciliation are implemented. See
-[budgets and manual testing](budgets.md). Future rules: never switch providers
-after streaming starts, account for each retry, redact secrets and prompts from
-logs, and audit policy administration changes.
+[budgets and manual testing](budgets.md). The gateway makes exactly one selected-provider attempt: no retries or provider
+switching. See [failure handling and manual tests](resilience.md). Unknown usage
+remains held. Policy administration audit logs and distributed traces are future work.
