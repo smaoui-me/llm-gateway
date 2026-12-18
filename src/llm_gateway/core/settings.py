@@ -1,3 +1,4 @@
+import os
 import re
 from typing import Literal
 
@@ -28,7 +29,7 @@ class BudgetPolicy(BaseModel):
 
 class TeamPolicy(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    api_key_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    api_key_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     allowed_providers: list[Literal["groq", "openrouter"]] = Field(min_length=1)
     limits: RateLimitPolicy = Field(default_factory=RateLimitPolicy)
     budget: BudgetPolicy | None = None
@@ -41,6 +42,9 @@ class Settings(BaseSettings):
 
     app_name: str = "LLM Gateway"
     environment: str = "development"
+    auth_mode: Literal["static", "postgres"] = "static"
+    docs_enabled: bool = True
+    operator_api_key_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     groq_api_key: SecretStr = Field(default=SecretStr(""), validation_alias="GROQ_API_KEY")
     groq_base_url: HttpUrl = Field(
         default="https://api.groq.com/openai/v1", validation_alias="GROQ_BASE_URL"
@@ -85,14 +89,36 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def unique_team_keys(self):
-        hashes = [team.api_key_sha256 for team in self.teams.values()]
+        hashes = [team.api_key_sha256 for team in self.teams.values() if team.api_key_sha256]
         if len(set(hashes)) != len(hashes):
             raise ValueError("Each team must have a unique API key hash.")
         if any(not name.strip() for name in self.teams):
             raise ValueError("Team names cannot be blank.")
-        if (
-            any(team.budget for team in self.teams.values())
-            and not self.database_url.get_secret_value()
+        if self.auth_mode == "static" and any(
+            not team.api_key_sha256 for team in self.teams.values()
         ):
-            raise ValueError("GATEWAY_DATABASE_URL is required when a team has a budget.")
+            raise ValueError("Static authentication requires a key hash for every team.")
+        if self.auth_mode == "postgres" and hashes:
+            raise ValueError("PostgreSQL authentication does not accept static team key hashes.")
+        if (
+            any(team.budget for team in self.teams.values()) or self.auth_mode == "postgres"
+        ) and not (self.database_url.get_secret_value()):
+            raise ValueError(
+                "GATEWAY_DATABASE_URL is required for budgets or PostgreSQL authentication."
+            )
+        if self.environment in {"staging", "production"}:
+            if (
+                self.auth_mode != "postgres"
+                or self.docs_enabled
+                or not self.operator_api_key_sha256
+            ):
+                raise ValueError(
+                    "Staging/production requires PostgreSQL authentication, disabled docs, "
+                    "and an operator API key hash."
+                )
         return self
+
+
+def load_settings():
+    """Compose secrets use the same names as environment variables."""
+    return Settings(_secrets_dir=os.environ.get("GATEWAY_SECRETS_DIR"))

@@ -1,0 +1,41 @@
+{
+    admin off
+    servers {
+        timeouts {
+            read_header 10s
+            read_body 30s
+            write 180s
+            idle 2m
+        }
+    }
+}
+
+{$GATEWAY_DOMAIN} {
+    header -Server
+    request_body {
+        max_size 1MB
+    }
+    @chat {
+        method POST
+        path /v1/chat/completions
+    }
+    @budget {
+        method GET
+        path /v1/budget /v1/budget/reservations/*
+    }
+    handle @chat {
+        reverse_proxy gateway:8000 {
+            lb_try_duration 0s
+            # SSE flushes immediately by content type. Do not use flush_interval -1:
+            # that mode suppresses upstream cancellation on client disconnect.
+        }
+    }
+    handle @budget {
+        reverse_proxy gateway:8000 {
+            lb_try_duration 0s
+        }
+    }
+    handle {
+        respond "Not found" 404
+    }
+}

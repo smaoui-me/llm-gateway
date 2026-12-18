@@ -59,10 +59,11 @@ for explicit reconciliation. See [budget diagrams and testing walkthrough](budge
 Monetary accounting remains future work. Generation deadlines, distributed circuit
 breakers, request IDs, request metrics
 and dependency readiness are implemented. See [failure handling](resilience.md).
-Next: deployment hardening with HTTPS, revocable credentials and private operator
-access; then proxy-level streaming/load evaluation, pinned deployment artifacts,
-off-host recovery and distributed traces. Hosting remains undecided. These items
-are not part of the committed base implementation.
+Local staging implements HTTPS, revocable credentials, private operator access
+and separate database roles. See the [walkthrough](staging.md) and
+[evaluation](evaluations/staging.md).
+Next: proxy-level streaming/load evaluation, pinned deployment artifacts,
+off-host recovery and distributed traces. Hosting remains undecided.
 
 See [test coverage and future milestone acceptance criteria](testing.md) for
 the checks each stage must satisfy.

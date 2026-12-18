@@ -1,7 +1,8 @@
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 from redis.exceptions import RedisError
 
+from llm_gateway.core.auth import authenticate_operator
 from llm_gateway.providers.base import ProviderError
 
 router = APIRouter(tags=["health"])
@@ -13,7 +14,7 @@ async def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@router.get("/readyz")
+@router.get("/readyz", dependencies=[Depends(authenticate_operator)])
 async def ready(request: Request):
     """Local dependencies and configuration only; never spend tokens probing a provider."""
     state = request.app.state
@@ -39,6 +40,12 @@ async def ready(request: Request):
             checks["postgres"] = "ok"
         except ProviderError:
             checks["postgres"] = "unavailable"
+    if state.credential_store is not None:
+        try:
+            await state.credential_store.ready()
+            checks["credentials"] = "ok"
+        except ProviderError:
+            checks["credentials"] = "unavailable"
     success = all(value == "ok" for value in checks.values())
     return JSONResponse(
         {"status": "ready" if success else "not_ready", "checks": checks},

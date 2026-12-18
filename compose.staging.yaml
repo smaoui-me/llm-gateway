@@ -1,0 +1,146 @@
+# Standalone file: do not merge with development compose.yaml (it publishes database ports).
+name: llm-gateway-staging
+
+x-app: &app
+  image: ${GATEWAY_IMAGE:?Set GATEWAY_IMAGE}
+  build: .
+  read_only: true
+  tmpfs: ["/tmp:size=16m,mode=1777"]
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+
+services:
+  edge:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    environment:
+      GATEWAY_DOMAIN: ${GATEWAY_DOMAIN:?Set a domain, or localhost for local validation}
+    ports:
+      - "${EDGE_BIND_ADDRESS:-127.0.0.1}:${EDGE_HTTP_PORT:-8080}:80"
+      - "${EDGE_BIND_ADDRESS:-127.0.0.1}:${EDGE_HTTPS_PORT:-8443}:443"
+    volumes:
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks: [public, service]
+    depends_on:
+      gateway: {condition: service_healthy}
+    read_only: true
+    tmpfs: ["/tmp:size=16m,mode=1777"]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    security_opt: [no-new-privileges:true]
+
+  gateway:
+    <<: *app
+    restart: unless-stopped
+    command: [uvicorn, llm_gateway.main:app, --host, 0.0.0.0, --port, "8000", --no-proxy-headers, --no-server-header, --timeout-graceful-shutdown, "30"]
+    stop_grace_period: 45s
+    environment:
+      GATEWAY_ENVIRONMENT: staging
+      GATEWAY_SECRETS_DIR: /run/secrets
+      GATEWAY_AUTH_MODE: postgres
+      GATEWAY_DOCS_ENABLED: "false"
+      GATEWAY_RATE_LIMIT_ENABLED: "true"
+      GATEWAY_CIRCUIT_ENABLED: "true"
+      GATEWAY_REDIS_URL: redis://redis:6379/0
+      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-20b}
+      OPENROUTER_MODEL: ${OPENROUTER_MODEL:-openrouter/free}
+    secrets: [GATEWAY_DATABASE_URL, GATEWAY_TEAMS, GROQ_API_KEY, OPENROUTER_API_KEY, GATEWAY_OPERATOR_API_KEY_SHA256]
+    networks: [service, data, egress]
+    depends_on:
+      bootstrap: {condition: service_completed_successfully}
+      redis: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:8000/healthz', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    pids_limit: 128
+    mem_limit: 512m
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: gateway_admin
+      POSTGRES_DB: gateway
+      POSTGRES_PASSWORD_FILE: /run/secrets/POSTGRES_PASSWORD
+    secrets: [POSTGRES_PASSWORD]
+    networks: [data]
+    volumes: [postgres-data:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U gateway_admin -d gateway"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: [redis-server, --maxmemory, 128mb, --maxmemory-policy, noeviction]
+    networks: [data]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    mem_limit: 192m
+
+  bootstrap:
+    <<: *app
+    command: [python, -m, llm_gateway.deployment.bootstrap]
+    environment:
+      GATEWAY_SECRETS_DIR: /run/secrets
+    secrets: [ADMIN_DATABASE_URL, MIGRATION_DATABASE_URL, GATEWAY_DATABASE_URL, OPERATOR_DATABASE_URL]
+    networks: [data]
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  operator:
+    <<: *app
+    profiles: [ops]
+    user: "${STAGING_OPERATOR_UID:-1000}:${STAGING_OPERATOR_GID:-1000}"
+    entrypoint: [python, -m, llm_gateway.credentials]
+    environment:
+      GATEWAY_AUTH_MODE: postgres
+      GATEWAY_SECRETS_DIR: /run/secrets
+      GATEWAY_OPERATOR_DATABASE_URL_FILE: /run/secrets/GATEWAY_DATABASE_URL
+    secrets:
+      - source: OPERATOR_DATABASE_URL
+        target: GATEWAY_DATABASE_URL
+      - GATEWAY_TEAMS
+    volumes:
+      - ${STAGING_SECRETS_DIR:?Set STAGING_SECRETS_DIR}/exports:/exports
+    networks: [data]
+
+networks:
+  public: {}
+  service: {internal: true}
+  data: {internal: true}
+  egress: {}
+
+volumes:
+  postgres-data: {}
+  caddy-data: {}
+  caddy-config: {}
+
+secrets:
+  POSTGRES_PASSWORD:
+    file: ${STAGING_SECRETS_DIR}/POSTGRES_PASSWORD
+  ADMIN_DATABASE_URL:
+    file: ${STAGING_SECRETS_DIR}/ADMIN_DATABASE_URL
+  MIGRATION_DATABASE_URL:
+    file: ${STAGING_SECRETS_DIR}/MIGRATION_DATABASE_URL
+  GATEWAY_DATABASE_URL:
+    file: ${STAGING_SECRETS_DIR}/GATEWAY_DATABASE_URL
+  OPERATOR_DATABASE_URL:
+    file: ${STAGING_SECRETS_DIR}/OPERATOR_DATABASE_URL
+  GATEWAY_TEAMS:
+    file: ${STAGING_SECRETS_DIR}/GATEWAY_TEAMS
+  GROQ_API_KEY:
+    file: ${STAGING_SECRETS_DIR}/GROQ_API_KEY
+  OPENROUTER_API_KEY:
+    file: ${STAGING_SECRETS_DIR}/OPENROUTER_API_KEY
+  GATEWAY_OPERATOR_API_KEY_SHA256:
+    file: ${STAGING_SECRETS_DIR}/GATEWAY_OPERATOR_API_KEY_SHA256

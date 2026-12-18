@@ -3,15 +3,17 @@
 from contextlib import AsyncExitStack, asynccontextmanager
 
 import httpx
-from fastapi import FastAPI
-from fastapi.responses import JSONResponse
-from prometheus_client import make_asgi_app
+from fastapi import Depends, FastAPI
+from fastapi.responses import JSONResponse, Response
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 
 from llm_gateway.api.budget import router as budget_router
 from llm_gateway.api.chat import router as chat_router
 from llm_gateway.api.health import router
 from llm_gateway.budgets.store import BudgetStore
-from llm_gateway.core.settings import Settings
+from llm_gateway.core.auth import authenticate_operator
+from llm_gateway.core.settings import Settings, load_settings
+from llm_gateway.credentials.store import CredentialStore
 from llm_gateway.limits.redis import RedisRateLimiter, redis_client
 from llm_gateway.observability.requests import (
     RequestMetrics,
@@ -29,7 +31,7 @@ from llm_gateway.routing.router import Router
 def create_app(
     settings: Settings | None = None, *, transport: httpx.AsyncBaseTransport | None = None
 ) -> FastAPI:
-    settings = settings or Settings()
+    settings = settings or load_settings()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -37,7 +39,16 @@ def create_app(
         app.state.budget_store = None
         app.state.redis = None
         app.state.circuit = None
+        app.state.credential_store = None
         async with AsyncExitStack() as resources:
+            if settings.auth_mode == "postgres":
+                app.state.credential_store = CredentialStore(
+                    settings.database_url.get_secret_value(),
+                    pool_size=settings.database_pool_size,
+                    timeout=settings.database_timeout_seconds,
+                )
+                await app.state.credential_store.open()
+                resources.push_async_callback(app.state.credential_store.close)
             if any(team.budget for team in settings.teams.values()):
                 app.state.budget_store = BudgetStore(
                     settings.database_url.get_secret_value(),
@@ -76,7 +87,14 @@ def create_app(
             )
             yield
 
-    app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=lifespan)
+    app = FastAPI(
+        title=settings.app_name,
+        version="0.1.0",
+        lifespan=lifespan,
+        docs_url="/docs" if settings.docs_enabled else None,
+        redoc_url="/redoc" if settings.docs_enabled else None,
+        openapi_url="/openapi.json" if settings.docs_enabled else None,
+    )
     app.state.settings = settings
     metrics = RequestMetrics()
     app.state.metrics = metrics
@@ -107,7 +125,13 @@ def create_app(
     app.include_router(router)
     app.include_router(chat_router)
     app.include_router(budget_router)
-    app.mount("/metrics", make_asgi_app(registry=metrics.registry))
+
+    @app.get("/metrics/", include_in_schema=False, dependencies=[Depends(authenticate_operator)])
+    async def metrics_endpoint():
+        return Response(
+            generate_latest(metrics.registry), headers={"Content-Type": CONTENT_TYPE_LATEST}
+        )
+
     return app
 
 

@@ -198,9 +198,10 @@ docker compose up -d postgres redis
 
 This revision covers the local-development gateway: authenticated Groq/OpenRouter
 chat, streaming, Redis admission limits, PostgreSQL token budgets, generation
-deadlines, circuit breakers, request IDs and metrics. Deployment hardening and
-revocable credentials remain a separate milestone; the development Compose stack
-must not be exposed as a production service.
+deadlines, circuit breakers, request IDs and metrics. A separate local staging
+stack adds HTTPS, revocable credentials and private operator access. Follow the
+[staging walkthrough](docs/staging.md) and [evaluation](docs/evaluations/staging.md).
+The development Compose stack must not be exposed as a production service.
 
 | Task | Guide |
 | --- | --- |

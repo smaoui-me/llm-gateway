@@ -67,11 +67,12 @@ flowchart LR
 Team keys are random tokens. The server checks their hashes. The demo script keeps
 one client key in ignored `.env` for local testing; do not commit it.
 
-The committed development configuration stores team key hashes in
-`GATEWAY_TEAMS`; PostgreSQL currently stores budget accounting. Rotating a team
-key means replacing its configured hash and restarting every gateway instance.
-Database-backed key expiry/revocation and a private operator interface belong to
-the deployment milestone.
+Development authentication stores team key hashes in `GATEWAY_TEAMS`; rotating
+those keys requires updating configuration and restarting every instance.
+Staging uses PostgreSQL credential lookup with expiry and revocation on every
+request. Database failure returns 503 without switching authentication modes.
+See [staging and operator access](staging.md). The diagram below shows the
+static development mode.
 
 ```mermaid
 flowchart LR
@@ -138,7 +139,7 @@ flowchart LR
     Rate --> Budget[PostgreSQL token reservations and settlement: done]
     Budget --> Resilience[Done: deadlines and distributed circuits]
     Resilience --> Observe[Done: request IDs, metrics and readiness]
-    Observe --> Next[Next: distributed traces and deployment hardening]
+    Observe --> Next[Next: distributed traces and network load evaluation]
 ```
 
 Budget transactions and operator reconciliation are implemented. See

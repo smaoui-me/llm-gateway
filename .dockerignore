@@ -8,3 +8,6 @@ __pycache__
 tests
 docs
 dist
+.secrets
+backups
+artifacts

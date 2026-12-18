@@ -5,38 +5,17 @@ and Linux alike. There is no retry of accounting operations or alternate store.
 """
 
 import logging
-from contextlib import contextmanager
-from functools import partial
 from uuid import UUID, uuid4
 
-import anyio
-import psycopg
-from psycopg.rows import dict_row
-from psycopg_pool import ConnectionPool, PoolTimeout
-
 from llm_gateway.providers.base import ProviderError
+from llm_gateway.storage.postgres import PostgresStore
 
 logger = logging.getLogger(__name__)
 
 
-class BudgetStore:
-    def __init__(self, url: str, *, pool_size: int = 8, timeout: float = 5):
-        self.pool = ConnectionPool(
-            url,
-            open=False,
-            min_size=0,
-            max_size=pool_size,
-            timeout=timeout,
-            kwargs={"autocommit": True, "row_factory": dict_row, "connect_timeout": 5},
-        )
-        self.slots = anyio.CapacityLimiter(pool_size)
-        self.timeout = timeout
-
-    async def open(self):
-        self.pool.open()
-
-    async def close(self):
-        await anyio.to_thread.run_sync(self.pool.close)
+class BudgetStore(PostgresStore):
+    error_code = "budget_store_unavailable"
+    error_message = "Budget accounting is temporarily unavailable."
 
     async def ready(self):
         def check():
@@ -47,26 +26,6 @@ class BudgetStore:
                 conn.execute("SELECT reservation_id FROM gateway_budget_audit LIMIT 0")
 
         await self._run(check)
-
-    async def _run(self, operation, *args):
-        try:
-            # Do not abandon an in-flight transaction when its caller is cancelled.
-            with anyio.fail_after(self.timeout):
-                return await anyio.to_thread.run_sync(
-                    partial(operation, *args), limiter=self.slots, abandon_on_cancel=False
-                )
-        except (psycopg.Error, PoolTimeout, TimeoutError) as exc:
-            logger.error("budget_store_unavailable error_type=%s", type(exc).__name__)
-            raise ProviderError(
-                503, "budget_store_unavailable", "Budget accounting is temporarily unavailable."
-            ) from exc
-
-    @contextmanager
-    def _transaction(self):
-        with self.pool.connection() as conn, conn.transaction():
-            conn.execute("SET LOCAL lock_timeout = '2s'")
-            conn.execute("SET LOCAL statement_timeout = '5s'")
-            yield conn
 
     @staticmethod
     def _today(conn):
