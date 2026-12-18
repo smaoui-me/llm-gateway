@@ -67,6 +67,21 @@ flowchart LR
 Team keys are random tokens. The server checks their hashes. The demo script keeps
 one client key in ignored `.env` for local testing; do not commit it.
 
+The committed development configuration stores team key hashes in
+`GATEWAY_TEAMS`; PostgreSQL currently stores budget accounting. Rotating a team
+key means replacing its configured hash and restarting every gateway instance.
+Database-backed key expiry/revocation and a private operator interface belong to
+the deployment milestone.
+
+```mermaid
+flowchart LR
+    Team[Team key] --> Hash[SHA-256 digest]
+    Hash --> Match{Matches configured team hash?}
+    Match -->|Yes| Permissions[Check provider permission]
+    Match -->|No| Denied[401]
+    Permissions --> Budget[Optional PostgreSQL token budget]
+```
+
 ## Code map
 
 ```mermaid

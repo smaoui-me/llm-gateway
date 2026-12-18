@@ -193,3 +193,25 @@ docker compose up -d postgres redis
 # Restart the gateway, then inspect without making an LLM call:
 .\.venv\Scripts\python.exe scripts/check_budget.py
 ```
+
+## Documentation and release scope
+
+This revision covers the local-development gateway: authenticated Groq/OpenRouter
+chat, streaming, Redis admission limits, PostgreSQL token budgets, generation
+deadlines, circuit breakers, request IDs and metrics. Deployment hardening and
+revocable credentials remain a separate milestone; the development Compose stack
+must not be exposed as a production service.
+
+| Task | Guide |
+| --- | --- |
+| Understand request flow and provider selection | [Architecture](docs/architecture.md) |
+| Test streaming, usage and cancellation | [Streaming](docs/streaming.md) |
+| Test admission limits and concurrency | [Rate limits](docs/rate-limits.md) |
+| Inspect reservations and reconcile unknown usage | [Budgets](docs/budgets.md) |
+| Test deadlines, dependency failures and circuit recovery | [Resilience](docs/resilience.md) |
+| Review validation requirements and remaining work | [Testing](docs/testing.md) and [roadmap](docs/roadmap.md) |
+
+A successful HTTP status alone does not prove streaming success: inspect SSE error
+events and final usage. A failed request does not prove zero provider consumption;
+check its reservation before resending. The gateway never automatically retries
+or switches providers.

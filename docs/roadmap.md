@@ -38,7 +38,7 @@ flowchart LR
 ```mermaid
 flowchart LR
     Change[Code change] --> Local[Mock HTTP tests: no API credits]
-    Local --> Redis[Real Redis tests and concurrency evaluation]
+    Local --> Redis[Real Redis and PostgreSQL integration tests]
     Redis --> CI[Lint, format and CI checks]
     CI --> Live[Optional small live test per provider]
     Live --> Review[Review results]
@@ -59,7 +59,10 @@ for explicit reconciliation. See [budget diagrams and testing walkthrough](budge
 Monetary accounting remains future work. Generation deadlines, distributed circuit
 breakers, request IDs, request metrics
 and dependency readiness are implemented. See [failure handling](resilience.md).
-Next: distributed traces, deployment hardening and measured network load tests.
+Next: deployment hardening with HTTPS, revocable credentials and private operator
+access; then proxy-level streaming/load evaluation, pinned deployment artifacts,
+off-host recovery and distributed traces. Hosting remains undecided. These items
+are not part of the committed base implementation.
 
 See [test coverage and future milestone acceptance criteria](testing.md) for
 the checks each stage must satisfy.
