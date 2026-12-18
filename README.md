@@ -10,6 +10,10 @@ Redis circuit breakers, request IDs, Prometheus metrics and readiness checks are
 Each request makes at most one provider attempt. Automatic retries and fallback are excluded.
 See [failure handling and manual tests](docs/resilience.md).
 
+**Release status:** locally tested development/staging candidate, not production-ready hosting.
+Runtime dependencies are hash-locked; container/CI release checks and optional tracing are implemented.
+See the [release runbook and outstanding production gates](docs/release.md).
+
 ```mermaid
 flowchart LR
     App[Your app + team key] --> Gateway[Gateway: authenticate and route]
@@ -84,7 +88,9 @@ docs/              Architecture and implementation roadmap
 ```
 
 Start with [the roadmap](docs/roadmap.md) and [architecture](docs/architecture.md).
-Dependencies use bounded version ranges; introduce a lockfile before deployments.
+Dependency ranges live in `pyproject.toml`; `uv.lock` and hashed `requirements/` exports fix release versions.
+Docker and CI use the locked versions. Follow the [release verification commands](docs/release.md)
+to reproduce those installs; the editable local setup above remains a development convenience.
 Never commit `.env` files or provider/team keys. This Compose stack is local development infrastructure.
 
 ## Test chat

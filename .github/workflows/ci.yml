@@ -1,16 +1,25 @@
 name: CI
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 6 * * 1"
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   check:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
       matrix:
         python: ['3.11', '3.12', '3.14']
     services:
       postgres:
-        image: postgres:17-alpine
+        image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
         env:
           POSTGRES_USER: gateway
           POSTGRES_PASSWORD: gateway-local
@@ -23,7 +32,7 @@ jobs:
           --health-timeout 3s
           --health-retries 10
       redis:
-        image: redis:7-alpine
+        image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
         ports:
           - 6379:6379
         options: >-
@@ -32,18 +41,37 @@ jobs:
           --health-timeout 3s
           --health-retries 10
     env:
+      PYTHONPATH: src
       TEST_REDIS_URL: redis://127.0.0.1:6379/0
       TEST_DATABASE_URL: postgresql://gateway:gateway-local@127.0.0.1:5432/gateway_test
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: ${{ matrix.python }}
-      - run: python -m pip install -e '.[dev,tracing,load]'
+      - run: python -m pip install uv==0.14.0
+      - run: uv lock --check
+      - name: Verify exported locks
+        run: |
+          uv export --locked --no-emit-project --no-dev --extra tracing --output-file requirements/runtime.txt > /dev/null
+          uv export --locked --no-emit-project --all-extras --output-file requirements/ci.txt > /dev/null
+          git diff --exit-code -- requirements/
+      - run: python -m pip install --require-hashes -r requirements/ci.txt
+      - name: Audit locked dependencies
+        if: matrix.python == '3.12'
+        run: |
+          mkdir -p artifacts
+          python -m pip_audit -r requirements/runtime.txt --no-deps --disable-pip --format json --output artifacts/runtime-audit.json
+          python -m pip_audit -r requirements/ci.txt --no-deps --disable-pip --format json --output artifacts/ci-audit.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: matrix.python == '3.12' && always()
+        with:
+          name: dependency-audits
+          path: artifacts/*audit.json
       - run: python -m ruff check .
       - run: python -m ruff format --check .
       - run: python -m pytest --junitxml=artifacts/tests.xml
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: test-results-python-${{ matrix.python }}
@@ -51,7 +79,7 @@ jobs:
       - name: Evaluate concurrent admission
         if: matrix.python == '3.12'
         run: python scripts/evaluate_rate_limits.py --requests 1000 --concurrency 100
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: matrix.python == '3.12' && always()
         with:
           name: rate-limit-evaluation
@@ -59,8 +87,20 @@ jobs:
       - name: Evaluate durable budget accounting
         if: matrix.python == '3.12'
         run: python scripts/evaluate_budgets.py --requests 300 --concurrency 50
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: matrix.python == '3.12' && always()
         with:
           name: budget-evaluation
           path: artifacts/budgets.json
+
+  image:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+      - run: docker build --pull -t llm-gateway:release-check .
+      - run: python scripts/check_release_image.py --image llm-gateway:release-check

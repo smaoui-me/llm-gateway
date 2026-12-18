@@ -23,6 +23,7 @@ dependencies = [
 dev = ["pytest>=8,<10", "ruff>=0.11,<1"]
 tracing = ["opentelemetry-sdk>=1.30,<2", "opentelemetry-exporter-otlp-proto-http>=1.30,<2"]
 load = ["psutil>=6,<8"]
+audit = ["pip-audit==2.10.1"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/llm_gateway"]

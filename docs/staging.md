@@ -37,7 +37,7 @@ your OS account permissions; Compose secrets are local files, not a vault.
 Never share it with teams. On Linux run preparation as the account that runs
 Compose, so the operator container UID can write credential exports.
 
-For this already-prepared workspace, start here:
+After preparation, start the local staging stack:
 
 ```powershell
 $compose = @('compose', '--env-file', '.secrets/staging/compose.env', '-f', 'compose.staging.yaml')
@@ -76,11 +76,10 @@ docker @compose run --rm operator issue --team staging-a --label first-client --
 
 The secret is written to `.secrets/staging/exports/staging-a.json`, never printed.
 The file is created exclusively: pick a new filename if it already exists.
-In the prepared workspace, the first key was revoked during testing; use the
-active `.secrets/staging/exports/staging-a-v2.json` instead:
+Use the credential file created by the issuance command:
 
 ```powershell
-.\.venv\Scripts\python.exe scripts/check_staging.py --ca-file artifacts/staging-root.crt --key-file .secrets/staging/exports/staging-a-v2.json
+.\.venv\Scripts\python.exe scripts/check_staging.py --ca-file artifacts/staging-root.crt --key-file .secrets/staging/exports/staging-a.json
 ```
 
 Expected: `/docs`, `/openapi.json`, `/healthz`, `/readyz`, `/metrics/` return
@@ -90,7 +89,7 @@ read its budget with **200**. These checks spend no provider tokens.
 An optional real provider request is explicit and uses your quota:
 
 ```powershell
-.\.venv\Scripts\python.exe scripts/check_staging.py --ca-file artifacts/staging-root.crt --key-file .secrets/staging/exports/staging-a-v2.json --send --provider groq
+.\.venv\Scripts\python.exe scripts/check_staging.py --ca-file artifacts/staging-root.crt --key-file .secrets/staging/exports/staging-a.json --send --provider groq
 ```
 
 Expected: chat HTTP 200. If the provider or a dependency fails, the command fails
@@ -114,16 +113,16 @@ sequenceDiagram
     G-->>T: 401
 ```
 
-Issue the replacement before revoking the old key. In this workspace, use a fresh
-filename such as `staging-a-v3.json`:
+Issue the replacement before revoking the old key. Use a fresh
+filename such as `staging-a-rotated.json`:
 
 ```powershell
-docker @compose run --rm operator issue --team staging-a --label rotated-client --days 30 --actor smaou --reason 'Practice rotation' --output /exports/staging-a-v3.json
-.\.venv\Scripts\python.exe scripts/check_staging.py --ca-file artifacts/staging-root.crt --key-file .secrets/staging/exports/staging-a-v3.json
-$old = Get-Content .secrets/staging/exports/staging-a-v2.json -Raw | ConvertFrom-Json
+docker @compose run --rm operator issue --team staging-a --label rotated-client --days 30 --actor smaou --reason 'Practice rotation' --output /exports/staging-a-rotated.json
+.\.venv\Scripts\python.exe scripts/check_staging.py --ca-file artifacts/staging-root.crt --key-file .secrets/staging/exports/staging-a-rotated.json
+$old = Get-Content .secrets/staging/exports/staging-a.json -Raw | ConvertFrom-Json
 docker @compose run --rm operator revoke --id $old.id --actor smaou --reason 'Replacement validated'
-.\.venv\Scripts\python.exe scripts/check_staging.py --ca-file artifacts/staging-root.crt --key-file .secrets/staging/exports/staging-a-v2.json --expected-status 401
-.\.venv\Scripts\python.exe scripts/check_staging.py --ca-file artifacts/staging-root.crt --key-file .secrets/staging/exports/staging-a-v3.json
+.\.venv\Scripts\python.exe scripts/check_staging.py --ca-file artifacts/staging-root.crt --key-file .secrets/staging/exports/staging-a.json --expected-status 401
+.\.venv\Scripts\python.exe scripts/check_staging.py --ca-file artifacts/staging-root.crt --key-file .secrets/staging/exports/staging-a-rotated.json
 docker @compose run --rm operator list --team staging-a
 ```
 
@@ -174,7 +173,8 @@ $env:TEST_REDIS_URL = 'redis://127.0.0.1:6379/0'
 .\.venv\Scripts\ruff.exe format --check .
 ```
 
-The test database must already exist. Tests use isolated team IDs and cover
+The provisioning database must exist and its role needs CREATEDB. Tests create and
+drop a disposable child database, use isolated team IDs, and cover
 cross-team reservation access, expiry, concurrent revocation, two application
 instances, unavailable authentication storage, and configuration rejection.
 
@@ -184,11 +184,23 @@ This is single-host staging, not high availability. Redis restart can reset
 admission/circuit state; PostgreSQL budgets and credentials persist in their
 volume. Policies are configuration, so changes require a deliberate deployment.
 Database role grants assume a fresh dedicated database, not an arbitrary existing
-deployment with additional privileges. Images and Python dependencies currently
-use version ranges/tags; pin reviewed artifacts before production promotion.
+deployment with additional privileges. The Python base and staging dependency
+images are pinned by digest. Runtime dependencies install from a hash-locked export.
+The gateway image must still be promoted by its tested registry digest.
 
-The next gate is a network load/disconnect evaluation through the proxy, followed
-by dependency/image pinning, an encrypted off-host recovery drill and hosting-
-specific infrastructure code. SSE is forwarded by Caddy without forced flushing
+The next gate is a network load/disconnect evaluation through the proxy, an OS-image
+vulnerability scan, an encrypted off-host recovery drill and hosting-specific validation.
+See the [release runbook](release.md) for implemented checks and remaining gates. SSE is forwarded by Caddy without forced flushing
 that would disable upstream cancellation. See [Caddy's streaming behavior](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy).
 Hosting remains undecided. These scripts create no cloud resources.
+
+## Release behavior
+
+The container entry point emits JSON logs, disables raw access logs/proxy-header trust,
+and allows 30 seconds for graceful shutdown; Compose allows 45 seconds before a kill.
+Gateway/bootstrap logs rotate at 10 MB with three files in this staging configuration.
+`/healthz` proves liveness only; authenticated `/readyz` must be checked privately before
+promotion. Missing teams/keys or unavailable required dependencies return 503 readiness.
+The supported environment names are `development`, `test`, `staging`, and `production`;
+unknown names fail startup. Protected environments require HTTPS provider URLs without
+embedded credentials or query parameters. Nothing here automatically publishes or deploys a release.

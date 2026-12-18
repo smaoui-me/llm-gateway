@@ -8,10 +8,13 @@ x-app: &app
   tmpfs: ["/tmp:size=16m,mode=1777"]
   cap_drop: [ALL]
   security_opt: [no-new-privileges:true]
+  logging:
+    driver: json-file
+    options: {max-size: "10m", max-file: "3"}
 
 services:
   edge:
-    image: caddy:2-alpine
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
     restart: unless-stopped
     environment:
       GATEWAY_DOMAIN: ${GATEWAY_DOMAIN:?Set a domain, or localhost for local validation}
@@ -34,7 +37,7 @@ services:
   gateway:
     <<: *app
     restart: unless-stopped
-    command: [uvicorn, llm_gateway.main:app, --host, 0.0.0.0, --port, "8000", --no-proxy-headers, --no-server-header, --timeout-graceful-shutdown, "30"]
+    command: [python, -m, llm_gateway.deployment.serve]
     stop_grace_period: 45s
     environment:
       GATEWAY_ENVIRONMENT: staging
@@ -60,7 +63,7 @@ services:
     mem_limit: 512m
 
   postgres:
-    image: postgres:17-alpine
+    image: postgres:17-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
     restart: unless-stopped
     environment:
       POSTGRES_USER: gateway_admin
@@ -76,7 +79,7 @@ services:
       retries: 10
 
   redis:
-    image: redis:7-alpine
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
     restart: unless-stopped
     command: [redis-server, --maxmemory, 128mb, --maxmemory-policy, noeviction]
     networks: [data]

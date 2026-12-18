@@ -1,6 +1,7 @@
 services:
   gateway:
     build: .
+    stop_grace_period: 45s
     environment:
       GATEWAY_TEAMS: ${GATEWAY_TEAMS:-{}}
       GROQ_API_KEY: ${GROQ_API_KEY:-}

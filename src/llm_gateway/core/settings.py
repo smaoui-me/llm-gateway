@@ -37,11 +37,15 @@ class TeamPolicy(BaseModel):
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_prefix="GATEWAY_", env_file=".env", extra="ignore", populate_by_name=True
+        env_prefix="GATEWAY_",
+        env_file=".env",
+        extra="ignore",
+        populate_by_name=True,
+        hide_input_in_errors=True,
     )
 
     app_name: str = "LLM Gateway"
-    environment: str = "development"
+    environment: Literal["development", "test", "staging", "production"] = "development"
     auth_mode: Literal["static", "postgres"] = "static"
     docs_enabled: bool = True
     tracing_enabled: bool = False
@@ -123,9 +127,28 @@ class Settings(BaseSettings):
                     "Staging/production requires PostgreSQL authentication, disabled docs, "
                     "and an operator API key hash."
                 )
+            for provider in ("groq", "openrouter"):
+                url = getattr(self, f"{provider}_base_url")
+                if (
+                    url.scheme != "https"
+                    or url.username
+                    or url.password
+                    or url.query
+                    or url.fragment
+                ):
+                    raise ValueError(
+                        "Staging/production provider URLs require HTTPS "
+                        "without credentials, query or fragment."
+                    )
         return self
 
 
 def load_settings():
     """Compose secrets use the same names as environment variables."""
-    return Settings(_secrets_dir=os.environ.get("GATEWAY_SECRETS_DIR"))
+    directory = os.environ.get("GATEWAY_SECRETS_DIR")
+    if directory:
+        from pathlib import Path
+
+        if not Path(directory).is_dir():
+            raise ValueError("GATEWAY_SECRETS_DIR must identify an existing directory.")
+    return Settings(_secrets_dir=directory)
