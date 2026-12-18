@@ -415,7 +415,7 @@ requires-dist = [
     { name = "pip-audit", marker = "extra == 'audit'", specifier = "==2.10.1" },
     { name = "prometheus-client", specifier = ">=0.21,<1" },
     { name = "psutil", marker = "extra == 'load'", specifier = ">=6,<8" },
-    { name = "psycopg", extras = ["binary", "pool"], specifier = ">=3.2,<4" },
+    { name = "psycopg", extras = ["binary", "pool"], specifier = ">=3.3.10,<4" },
     { name = "pydantic-settings", specifier = ">=2.8,<3" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8,<10" },
     { name = "redis", specifier = ">=5.2,<9" },
