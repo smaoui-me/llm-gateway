@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from redis.exceptions import RedisError
 
+from llm_gateway.observability.tracing import traced
 from llm_gateway.providers.base import ProviderError
 
 SCRIPT = files("llm_gateway.resilience").joinpath("circuit.lua").read_text(encoding="utf-8")
@@ -30,9 +31,12 @@ class Permit:
     key: str
     token: str
     epoch: int
+    generation: str
 
     async def finish(self, outcome):
-        await self.breaker.execute(self.key, "finish", self.token, self.epoch, outcome)
+        await self.breaker.execute(
+            self.key, "finish", self.token, self.epoch, outcome, self.generation
+        )
 
 
 class CircuitBreaker:
@@ -42,14 +46,14 @@ class CircuitBreaker:
         self.threshold = settings.circuit_failure_threshold
         self.cooldown = math.ceil(settings.circuit_cooldown_seconds * 1000)
         self.lease = math.ceil((settings.request_deadline_seconds + 30) * 1000)
-        self.signature = f"v1:{self.threshold}:{self.cooldown}:{self.lease}"
+        self.signature = f"v2:{self.threshold}:{self.cooldown}:{self.lease}"
         self.script = redis.register_script(SCRIPT)
 
     def key(self, provider, endpoint, model):
         digest = hashlib.sha256(f"{provider}|{endpoint}|{model}".encode()).hexdigest()
         return f"{self.namespace}:{digest}"
 
-    async def execute(self, key, op, token, epoch=0, outcome="neutral"):
+    async def execute(self, key, op, token, epoch=0, outcome="neutral", generation=""):
         try:
             result = await self.script(
                 keys=[key],
@@ -62,6 +66,7 @@ class CircuitBreaker:
                     token,
                     epoch,
                     outcome,
+                    generation,
                 ],
             )
         except (RedisError, OSError) as exc:
@@ -74,10 +79,12 @@ class CircuitBreaker:
             )
         return result
 
+    @traced("gateway.circuit.admission")
     async def acquire(self, provider, endpoint, model):
         key = self.key(provider, endpoint, model)
         token = uuid4().hex
-        allowed, value = await self.execute(key, "acquire", token)
+        result = await self.execute(key, "acquire", token)
+        allowed, value = result[:2]
         if not allowed:
             raise ProviderError(
                 503,
@@ -85,4 +92,4 @@ class CircuitBreaker:
                 "Selected provider is temporarily unavailable; no alternate provider was called.",
                 str(max(1, math.ceil(value / 1000))),
             )
-        return Permit(self, key, token, value)
+        return Permit(self, key, token, value, result[2])

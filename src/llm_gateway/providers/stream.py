@@ -18,6 +18,17 @@ def encode_event(value: dict) -> bytes:
     return ("data: " + json.dumps(value, ensure_ascii=False) + "\n\n").encode("utf-8")
 
 
+def error_payload(error: ProviderError) -> dict:
+    context = current.get()
+    return {
+        "error": {
+            "code": error.code,
+            "message": error.message,
+            "request_id": context.id if context else None,
+        }
+    }
+
+
 async def event_data(response: httpx.Response) -> AsyncIterator[str | None]:
     """Accept LF/CRLF, fragmented UTF-8, multiline data, and comment heartbeats."""
     pending = ""
@@ -125,5 +136,5 @@ class ProviderStream:
         mark_error(error.code)
         if context := current.get():
             context.provider_outcome = "failure" if error.code in FAILURES else "neutral"
-        yield encode_event({"error": {"code": error.code, "message": error.message}})
+        yield encode_event(error_payload(error))
         yield b"data: [DONE]\n\n"

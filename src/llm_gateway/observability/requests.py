@@ -18,6 +18,8 @@ from prometheus_client import (
     ProcessCollector,
 )
 
+from llm_gateway.observability.tracing import annotate_request, trace_id
+
 logger = logging.getLogger("uvicorn.error")
 if TYPE_CHECKING:
     from llm_gateway.resilience.circuit import Permit
@@ -34,6 +36,7 @@ class RequestContext:
     permit: "Permit | None" = None
     attempts: int = 0
     disconnected: bool = False
+    response_complete: bool = False
     usage: int | None = None
     first_content_seconds: float | None = None
 
@@ -109,7 +112,7 @@ class RequestMiddleware:
         async def observe_receive():
             nonlocal disconnected
             message = await receive()
-            disconnected |= message["type"] == "http.disconnect"
+            disconnected |= message["type"] == "http.disconnect" and not context.response_complete
             return message
 
         async def observe_send(message):
@@ -124,6 +127,8 @@ class RequestMiddleware:
                     ],
                 }
             await send(message)
+            if message["type"] == "http.response.body" and not message.get("more_body", False):
+                context.response_complete = True
 
         try:
             await self.app(scope, observe_receive, observe_send)
@@ -140,7 +145,9 @@ class RequestMiddleware:
                     # never a reason to replay the provider call or alter its token ledger.
                     with anyio.move_on_after(2, shield=True) as cleanup:
                         try:
-                            await context.permit.finish(context.provider_outcome)
+                            await context.permit.finish(
+                                context.provider_outcome if context.attempts else "not_dispatched"
+                            )
                         except Exception:
                             self.metrics.circuit_feedback_errors.inc()
                             logger.error("circuit_feedback_failed request_id=%s", context.id)
@@ -154,6 +161,7 @@ class RequestMiddleware:
                 if disconnected or context.disconnected:
                     outcome = "disconnected"
                 elapsed = monotonic() - context.started
+                annotate_request(context, outcome)
                 self.metrics.requests.labels(route, context.provider, str(status), outcome).inc()
                 self.metrics.latency.labels(route, context.provider).observe(elapsed)
                 if context.first_content_seconds is not None:
@@ -172,6 +180,7 @@ class RequestMiddleware:
                         json.dumps(
                             {
                                 "request_id": context.id,
+                                "trace_id": trace_id(),
                                 "route": route,
                                 "provider": context.provider,
                                 "status": status,

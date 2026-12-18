@@ -12,6 +12,7 @@ from redis.backoff import NoBackoff
 from redis.exceptions import RedisError
 
 from llm_gateway.core.settings import RateLimitPolicy
+from llm_gateway.observability.tracing import traced
 from llm_gateway.providers.base import ProviderError
 from llm_gateway.schemas.chat import ChatRequest
 
@@ -56,6 +57,7 @@ class RedisRateLimiter:
     def key(self, team: str) -> str:
         return f"{self.namespace}:{hashlib.sha256(team.encode()).hexdigest()}"
 
+    @traced("gateway.admission")
     async def acquire(self, team: str, policy: RateLimitPolicy, cost: int) -> dict[str, str]:
         if cost <= 0:
             raise ValueError("Token cost must be positive")

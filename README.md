@@ -26,7 +26,7 @@ Use Markdown preview in your editor, or GitHub, to view the Mermaid diagrams.
 
 ```powershell
 python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e '.[dev]'
+.\.venv\Scripts\python.exe -m pip install -e '.[dev,tracing,load]'
 # First setup only: preserve .env if you already configured credentials.
 if (!(Test-Path .env)) { Copy-Item .env.example .env }
 .\.venv\Scripts\python.exe scripts/setup_demo_team.py

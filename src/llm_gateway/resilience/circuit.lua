@@ -7,8 +7,12 @@ local now = tonumber(now_parts[1]) * 1000 + math.floor(tonumber(now_parts[2]) / 
 local stored = redis.call('HGET', key, 'signature')
 if stored and stored ~= signature then return {-1, 0} end
 if not stored then
-    redis.call('HSET', key, 'signature', signature, 'epoch', 0, 'failures', 0, 'until', 0)
+    -- Only admission may create state. A late completion must not resurrect it.
+    if op ~= 'acquire' then return {1, 0} end
+    redis.call('HSET', key, 'signature', signature, 'epoch', 0, 'failures', 0,
+               'until', 0, 'generation', ARGV[6])
 end
+local generation = redis.call('HGET', key, 'generation')
 local epoch = tonumber(redis.call('HGET', key, 'epoch'))
 local until_ms = tonumber(redis.call('HGET', key, 'until'))
 if op == 'acquire' then
@@ -17,10 +21,12 @@ if op == 'acquire' then
         -- A single distributed recovery probe; a crashed probe expires by lease.
         epoch = epoch + 1
         redis.call('HSET', key, 'epoch', epoch, 'until', now + lease, 'probe', ARGV[6])
-        return {2, epoch}
+        return {2, epoch, generation}
     end
-    return {1, epoch}
+    return {1, epoch, generation}
 end
+-- A fresh key may reuse an epoch number, but never a generation token.
+if ARGV[9] ~= generation then return {1, 0} end
 if tonumber(ARGV[7]) ~= epoch then return {1, 0} end
 local probe = redis.call('HGET', key, 'probe')
 if probe and probe ~= ARGV[6] then return {1, 0} end
@@ -30,6 +36,9 @@ if probe then
     redis.call('HINCRBY', key, 'epoch', 1)
     if outcome == 'success' then
         redis.call('HSET', key, 'until', 0, 'failures', 0)
+    elseif outcome == 'not_dispatched' then
+        -- Remain recovery-eligible, not healthy. The next caller gets one probe.
+        redis.call('HSET', key, 'until', 1)
     else
         redis.call('HSET', key, 'until', now + cooldown)
     end

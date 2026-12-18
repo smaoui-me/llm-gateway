@@ -44,6 +44,11 @@ class Settings(BaseSettings):
     environment: str = "development"
     auth_mode: Literal["static", "postgres"] = "static"
     docs_enabled: bool = True
+    tracing_enabled: bool = False
+    tracing_endpoint: HttpUrl | None = None
+    tracing_service_name: str = Field(default="llm-gateway", min_length=1, max_length=100)
+    tracing_sample_ratio: float = Field(default=0.1, ge=0, le=1)
+    tracing_propagate_to_provider: bool = False
     operator_api_key_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     groq_api_key: SecretStr = Field(default=SecretStr(""), validation_alias="GROQ_API_KEY")
     groq_base_url: HttpUrl = Field(
@@ -89,6 +94,8 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def unique_team_keys(self):
+        if self.tracing_enabled and self.tracing_endpoint is None:
+            raise ValueError("Tracing requires an explicit OTLP HTTP traces endpoint.")
         hashes = [team.api_key_sha256 for team in self.teams.values() if team.api_key_sha256]
         if len(set(hashes)) != len(hashes):
             raise ValueError("Each team must have a unique API key hash.")

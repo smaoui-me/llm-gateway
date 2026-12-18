@@ -214,6 +214,41 @@ def test_uncertain_streams_hold_capacity_without_fabricating_usage(database_url,
 
 
 @pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("failure", ["status", "timeout", "connection"])
+def test_failed_provider_attempt_keeps_budget_exhausted(database_url, budget_team, stream, failure):
+    async def run():
+        calls = []
+
+        def upstream(request):
+            calls.append(request)
+            if failure == "timeout":
+                raise httpx.ReadTimeout("synthetic timeout", request=request)
+            if failure == "connection":
+                raise httpx.ConnectError("synthetic connection failure", request=request)
+            return httpx.Response(500)
+
+        app = application(database_url, budget_team, upstream, limit=42)
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test", headers=AUTH
+            ) as client:
+                reply = await client.post("/v1/chat/completions", json={**BODY, "stream": stream})
+                assert reply.status_code == (504 if failure == "timeout" else 502)
+                rid = reply.headers["x-budget-reservation-id"]
+                row = (await client.get(f"/v1/budget/reservations/{rid}")).json()
+                assert row["state"] == "uncertain" and row["actual_tokens"] is None
+                summary = (await client.get("/v1/budget")).json()
+                assert summary["reserved_tokens"] == 42
+                assert summary["consumed_tokens"] == summary["available_tokens"] == 0
+                denied = await client.post("/v1/chat/completions", json=BODY)
+                assert denied.status_code == 429
+                assert denied.json()["error"]["code"] == "team_budget_exhausted"
+                assert len(calls) == 1
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("stream", [False, True])
 def test_database_outage_blocks_admission_without_a_fallback(database_url, budget_team, stream):
     async def run():
         def upstream(request):

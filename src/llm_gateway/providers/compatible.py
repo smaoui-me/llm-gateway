@@ -1,10 +1,13 @@
 """Shared single-attempt chat transport; upstream details never appear in client errors."""
 
+from email.utils import format_datetime, parsedate_to_datetime
+
 import anyio
 import httpx
 from pydantic import SecretStr, ValidationError
 
 from llm_gateway.observability.requests import current
+from llm_gateway.observability.tracing import provider_headers, traced
 from llm_gateway.providers.base import ProviderError
 from llm_gateway.providers.stream import ProviderStream
 from llm_gateway.resilience.circuit import FAILURES
@@ -46,6 +49,7 @@ class CompatibleProvider:
     def validate(self, request: ChatRequest) -> None:
         self.prepare(request)
 
+    @traced("gateway.provider.complete")
     async def complete(self, request: ChatRequest) -> ChatResponse:
         context = current.get()
         try:
@@ -75,7 +79,7 @@ class CompatibleProvider:
         try:
             response = await self.client.post(
                 f"{str(self.base_url).rstrip('/')}/chat/completions",
-                headers={"Authorization": f"Bearer {key}"},
+                headers={"Authorization": f"Bearer {key}", **provider_headers()},
                 json=payload,
                 timeout=self.timeout,
             )
@@ -94,12 +98,17 @@ class CompatibleProvider:
                 502, "invalid_provider_response", f"{self.name} returned an invalid response."
             ) from exc
 
+    @traced("gateway.provider.open_stream")
     async def open_stream(self, request: ChatRequest) -> ProviderStream:
         key, payload = self.prepare(request)
         upstream = self.client.build_request(
             "POST",
             f"{self.base_url.rstrip('/')}/chat/completions",
-            headers={"Authorization": f"Bearer {key}", "Accept": "text/event-stream"},
+            headers={
+                "Authorization": f"Bearer {key}",
+                "Accept": "text/event-stream",
+                **provider_headers(),
+            },
             json=payload,
             timeout=self.timeout,
         )
@@ -131,6 +140,18 @@ class CompatibleProvider:
     def check_status(self, response: httpx.Response):
         if response.status_code == 429:
             retry_after = response.headers.get("retry-after")
+            if retry_after is not None:
+                # Only forward the standard delay/date forms, never arbitrary upstream text.
+                if not (retry_after.isascii() and retry_after.isdigit() and len(retry_after) <= 10):
+                    try:
+                        if len(retry_after) > 64 or "\r" in retry_after or "\n" in retry_after:
+                            retry_after = None
+                        else:
+                            retry_after = format_datetime(
+                                parsedate_to_datetime(retry_after), usegmt=True
+                            )
+                    except (ValueError, TypeError, OverflowError):
+                        retry_after = None
             raise ProviderError(
                 429, "provider_rate_limited", f"{self.name} rate limit reached.", retry_after
             )

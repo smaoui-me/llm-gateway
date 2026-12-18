@@ -5,8 +5,10 @@ and Linux alike. There is no retry of accounting operations or alternate store.
 """
 
 import logging
+from contextlib import contextmanager
 from uuid import UUID, uuid4
 
+from llm_gateway.observability.tracing import traced
 from llm_gateway.providers.base import ProviderError
 from llm_gateway.storage.postgres import PostgresStore
 
@@ -16,6 +18,14 @@ logger = logging.getLogger(__name__)
 class BudgetStore(PostgresStore):
     error_code = "budget_store_unavailable"
     error_message = "Budget accounting is temporarily unavailable."
+
+    @contextmanager
+    def _transaction(self):
+        with super()._transaction() as conn:
+            # Account locks serialize each team's ledger. Subsequent statements must
+            # see commits made while waiting for that lock, regardless of role defaults.
+            conn.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+            yield conn
 
     async def ready(self):
         def check():
@@ -40,6 +50,7 @@ class BudgetStore(PostgresStore):
                 503, "budget_policy_conflict", "Active daily budget differs from configuration."
             )
 
+    @traced("gateway.budget.reservation")
     async def reserve(
         self,
         team: str,
@@ -93,17 +104,20 @@ class BudgetStore(PostgresStore):
                         409, "reservation_conflict", "Reservation parameters differ."
                     )
                 return existing
-            if account["consumed_tokens"] + account["reserved_tokens"] + estimate > limit:
+            # Enforce admission in the same SQL statement that consumes capacity.
+            # Subtraction avoids overflow when confirmed consumption exceeds the limit.
+            admitted = conn.execute(
+                "UPDATE gateway_budget_accounts SET reserved_tokens=reserved_tokens+%s "
+                "WHERE team=%s AND period_start=%s "
+                "AND %s <= token_limit-consumed_tokens-reserved_tokens RETURNING team",
+                (estimate, team, day, estimate),
+            ).fetchone()
+            if admitted is None:
                 raise ProviderError(
                     429,
                     "team_budget_exhausted",
                     "Daily token budget has insufficient available capacity.",
                 )
-            conn.execute(
-                "UPDATE gateway_budget_accounts SET reserved_tokens=reserved_tokens+%s "
-                "WHERE team=%s AND period_start=%s",
-                (estimate, team, day),
-            )
             return conn.execute(
                 "INSERT INTO gateway_budget_reservations"
                 "(id, team, period_start, estimated_tokens, provider, model) "

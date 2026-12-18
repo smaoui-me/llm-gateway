@@ -8,8 +8,9 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from llm_gateway.budgets.attempt import BudgetAttempt
 from llm_gateway.observability.requests import current, mark_error
+from llm_gateway.observability.tracing import traced
 from llm_gateway.providers.base import Provider, ProviderError
-from llm_gateway.providers.stream import encode_event
+from llm_gateway.providers.stream import encode_event, error_payload
 from llm_gateway.resilience.circuit import FAILURES
 from llm_gateway.schemas.chat import ChatRequest
 
@@ -37,6 +38,7 @@ class ChatStreamingResponse(Response):
         self.limit_headers = headers or {}
         self.budget = budget
 
+    @traced("gateway.streaming")
     async def __call__(self, scope, receive, send):
         stream = None
         outcome = "disconnected"
@@ -77,7 +79,7 @@ class ChatStreamingResponse(Response):
                             if exc.retry_after:
                                 headers["Retry-After"] = exc.retry_after
                             await JSONResponse(
-                                {"error": {"code": exc.code, "message": exc.message}},
+                                error_payload(exc),
                                 status_code=exc.status,
                                 headers=headers,
                             )(scope, receive, tracked_send)
@@ -91,9 +93,7 @@ class ChatStreamingResponse(Response):
                                         await self.budget.finish(usage)
                                     except ProviderError as exc:
                                         mark_error(exc.code)
-                                        yield encode_event(
-                                            {"error": {"code": exc.code, "message": exc.message}}
-                                        )
+                                        yield encode_event(error_payload(exc))
                                 yield event
 
                         await StreamingResponse(
@@ -110,7 +110,7 @@ class ChatStreamingResponse(Response):
                     except OSError:
                         # ASGI servers may signal disconnect through send(), not receive().
                         outcome = "disconnected"
-                        if context:
+                        if context and delivery_interrupted:
                             context.disconnected = True
 
                 async def produce():
@@ -162,7 +162,9 @@ class ChatStreamingResponse(Response):
                 tasks.start_soon(produce)
                 while True:
                     if (await receive())["type"] == "http.disconnect":
-                        if context:
+                        if context and context.response_complete:
+                            break
+                        if context and not context.response_complete:
                             context.disconnected = True
                         tasks.cancel_scope.cancel()
                         break

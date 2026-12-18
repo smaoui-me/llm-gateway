@@ -69,14 +69,16 @@ stateDiagram-v2
     Open --> Open: reject with 503 and Retry-After
     Open --> Probe: cooldown expires; admit one caller
     Probe --> Closed: completed valid provider response
-    Probe --> Open: failure, cancellation, or local rejection
+    Probe --> Open: dispatched failure or inconclusive result
+    Probe --> Open: no dispatch; immediately eligible for another probe
     Probe --> Probe: abandoned probe lease expires; one replacement admitted
 ```
 
 Redis atomically coordinates workers using a key per provider/endpoint/model.
 Only one recovery probe is admitted across workers. Its lease is the configured
-generation deadline plus 30 seconds. Epoch fencing prevents late results from
-older requests/probes closing a newer circuit. Existing in-flight requests are
+generation deadline plus 30 seconds. Generation and epoch fencing prevent late
+results from older requests/probes changing a newer circuit, including after
+key expiry or Redis state loss. Existing in-flight requests are
 not cancelled when another request opens the circuit. Redis state is operational
 health state, not the durable token ledger; a Redis reset starts circuits fresh.
 
@@ -84,7 +86,11 @@ Provider connection failures, timeouts, upstream server errors, invalid response
 and interrupted streams count as availability failures. Client cancellation,
 client delivery stalls, rate limits, invalid requests, authentication errors and
 local accounting failures do not increment the closed-circuit failure count.
-A probe with a neutral outcome returns to cooldown rather than claiming recovery.
+A dispatched probe with a neutral outcome returns to cooldown rather than
+claiming recovery. A permit that dispatched zero provider attempts releases its
+probe immediately: the circuit remains recovery-eligible, not healthy. Redis
+still permits only one replacement. Local rate/budget rejection therefore cannot
+force every other team to wait through a new provider cooldown.
 
 Circuit admission runs before rate/budget admission. An open circuit or unavailable
 circuit store returns 503 without reserving budget or contacting a provider. No
@@ -100,6 +106,22 @@ unknown usage. An abandoned probe remains protected by its lease.
 Workers sharing a circuit key must use the same circuit policy. A mismatch yields
 `circuit_policy_conflict`; coordinate settings changes across workers. Changing
 namespace starts fresh health state and should be an explicit operational action.
+
+The state protocol is version 2. Version 1 keys are deliberately rejected rather
+than rewritten silently. To upgrade, drain/stop old gateway workers, configure all
+new workers with the same fresh `GATEWAY_CIRCUIT_NAMESPACE` (for example
+`llm-gateway:circuits:v2`), and start/verify them together. This explicitly resets
+provider health history; it does not change budgets or rate-limit namespaces.
+Do not run old and new workers on separate namespaces while claiming shared
+circuit protection. Remove old namespace keys only after old workers are stopped.
+
+Circuit keys intentionally have no automatic TTL. Cooldown and probe lease
+expiration are timestamps evaluated against Redis time, not key deletion. If a
+key is externally expired, removed or lost, the next acquisition starts fresh
+with a new generation. Feedback never recreates missing state and cannot change
+the new generation. This prevents stale writes; it does not restore lost history.
+
+See [the circuit test matrix](evaluations/circuits.md) for coverage and results.
 
 ## Request IDs, metrics and readiness
 

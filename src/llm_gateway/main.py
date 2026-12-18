@@ -2,6 +2,7 @@
 
 from contextlib import AsyncExitStack, asynccontextmanager
 
+import anyio
 import httpx
 from fastapi import Depends, FastAPI
 from fastapi.responses import JSONResponse, Response
@@ -21,6 +22,7 @@ from llm_gateway.observability.requests import (
     current,
     mark_error,
 )
+from llm_gateway.observability.tracing import Tracing, TracingMiddleware
 from llm_gateway.providers.base import ProviderError
 from llm_gateway.providers.groq import GroqProvider
 from llm_gateway.providers.openrouter import OpenRouterProvider
@@ -29,7 +31,10 @@ from llm_gateway.routing.router import Router
 
 
 def create_app(
-    settings: Settings | None = None, *, transport: httpx.AsyncBaseTransport | None = None
+    settings: Settings | None = None,
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+    trace_exporter=None,
 ) -> FastAPI:
     settings = settings or load_settings()
 
@@ -41,6 +46,12 @@ def create_app(
         app.state.circuit = None
         app.state.credential_store = None
         async with AsyncExitStack() as resources:
+            app.state.tracing = Tracing(settings, trace_exporter)
+
+            async def close_tracing():
+                await anyio.to_thread.run_sync(app.state.tracing.shutdown)
+
+            resources.push_async_callback(close_tracing)
             if settings.auth_mode == "postgres":
                 app.state.credential_store = CredentialStore(
                     settings.database_url.get_secret_value(),
@@ -101,6 +112,7 @@ def create_app(
     app.add_middleware(
         RequestMiddleware, metrics=metrics, deadline_seconds=settings.request_deadline_seconds
     )
+    app.add_middleware(TracingMiddleware, state=app.state)
 
     @app.exception_handler(ProviderError)
     async def provider_error_handler(request, exc: ProviderError):

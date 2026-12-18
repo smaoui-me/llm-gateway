@@ -5,6 +5,7 @@ import logging
 import anyio
 
 from llm_gateway.budgets.store import BudgetStore
+from llm_gateway.observability.tracing import traced
 from llm_gateway.providers.base import ProviderError
 from llm_gateway.schemas.chat import Usage
 
@@ -22,9 +23,11 @@ class BudgetAttempt:
     def headers(self):
         return {"X-Budget-Reservation-ID": str(self.id)}
 
+    @traced("gateway.budget.dispatch")
     async def dispatch(self):
         await self.store.dispatch(self.id)
 
+    @traced("gateway.budget.settlement")
     async def finish(self, usage: Usage | None):
         if self.finalized:
             return

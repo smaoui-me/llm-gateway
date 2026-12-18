@@ -7,11 +7,13 @@ from typing import Annotated
 from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from llm_gateway.observability.tracing import traced
 from llm_gateway.providers.base import ProviderError
 
 bearer = HTTPBearer(auto_error=False)
 
 
+@traced("gateway.authentication")
 async def authenticate(
     request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],

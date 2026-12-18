@@ -30,10 +30,16 @@ use unique namespaces/team names and remove only their own data.
 | Recovery | Refill, expiry, Retry-After, isolation, policy conflict and cancellation behave correctly | `test_redis_limits.py`, `test_limits.py` |
 | Load correctness | No overshoot, unexpected statuses, or provider calls after denial | `scripts/evaluate_rate_limits.py` |
 | Budget ledger | Concurrent reservations, duplicate settlement, over-estimate usage, UTC attribution and abrupt worker death | `test_budget_store.py` |
+| Budget transactions | SQL rollback after ledger writes, lost commit acknowledgements, conflicting concurrent settlement and nondefault session isolation | `test_budget_transactions.py` |
 | Budget API | JSON/SSE settlement, unknown usage, cancellation, safe outage behavior and team authentication | `test_budget_api.py` |
 | Strict failure handling | One provider attempt on errors, deadlines, connection closure and safe logs | `test_resilience.py` |
 | Shared circuits | Atomic recovery probe, stale-result fencing, policy conflict and worker coordination | `test_circuit.py` |
+| Circuit transitions | Threshold/reset behavior, actual cooldown, key expiry fencing, unused probes, unavailable Redis and protocol upgrades | `test_circuit_transitions.py`; [matrix](evaluations/circuits.md) |
 | Budget evaluation | Exact usage, released capacity and retained unknown charges across two apps | `scripts/evaluate_budgets.py` |
+| Provider failures | Both providers, transport phases, sanitized headers, request IDs | `test_provider_failures.py`, `test_provider_headers.py`; [review](provider-streaming-review.md) |
+| Network streaming | Client disconnect and graceful-server-shutdown cancellation preserve uncertain accounting | `test_network_streaming.py` |
+| Distributed traces | Parent context, optional external propagation, sanitized spans, disabled mode | `test_tracing.py`; [configuration](tracing.md) |
+| Local network load | Eight synthetic scenarios, latency/error/resource measurements, ledger checks | `scripts/load_gateway.py`; [instructions](load-testing.md) |
 
 See the [recorded rate-limit evaluation](evaluations/rate-limits.md).
 
@@ -44,8 +50,8 @@ are already implemented.
 
 | Milestone | Main idea | Required tests and evaluation |
 | --- | --- | --- |
-| Distributed traces | Correlate gateway and dependency work | Trace propagation; bounded attributes; no credentials or prompt text; preserve cancellation context |
-| Network load and outages | Measure the whole deployed gateway | Multiple worker processes; healthy and degraded Redis/provider scenarios; streaming cancellation; latency percentiles and error counts; report achieved throughput and test environment before claiming the 5,000-client target |
+| Tracing deployment | Operate the optional instrumentation | Collector deployment, retention/access policies and exporter-outage monitoring |
+| Deployment-scale load | Extend the local synthetic evaluation | Multiple gateway workers/hosts, proxy/TLS effects, dependency resource monitoring; report environment before claiming a 5,000-client target |
 
 ```mermaid
 flowchart LR
